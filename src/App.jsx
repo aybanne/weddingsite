@@ -1,0 +1,892 @@
+import { useState, useEffect } from "react";
+import {
+  Heart, ChevronDown, Check, Menu, X, MapPin, Clock, Camera,
+  Home, Gem, PartyPopper, Users, Wine, UtensilsCrossed,
+  Shirt, Baby, Car, UserPlus, Plus, Trash2, Copy, QrCode, ArrowLeft, Link as LinkIcon,
+} from "lucide-react";
+
+const FONT_STYLES = `
+  @import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,300;9..144,400;9..144,500&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap');
+  .font-display { font-family: 'Fraunces', serif; }
+  .font-body { font-family: 'Inter', sans-serif; }
+  .font-mono { font-family: 'JetBrains Mono', monospace; }
+`;
+
+const NAV_LINKS = [
+  { id: "story", label: "Our Story" },
+  { id: "schedule", label: "Schedule" },
+  { id: "gallery", label: "Gallery" },
+  { id: "faq", label: "FAQ" },
+];
+
+const STORY = [
+  { year: "2019", title: "First met", copy: "A mutual friend's birthday dinner, a bad parking job, and a much better conversation than either of us expected.", icon: Heart },
+  { year: "2021", title: "Moved in together", copy: "One apartment, two bikes, and an ongoing disagreement about where the couch should go.", icon: Home },
+  { year: "2023", title: "The proposal", copy: "On the same trail we hiked on our third date, in worse weather, with a much better outcome.", icon: Gem },
+  { year: "2027", title: "The wedding", copy: "Everyone we love, in one room, for one very long toast-filled evening.", icon: PartyPopper },
+];
+
+const SCHEDULE = [
+  { time: "12:30 PM", label: "Guests arrive", detail: "San Antonio de Padua, Silang, Cavite — please be seated by 12:50", icon: Users },
+  { time: "1:00 PM", label: "Ceremony", detail: "San Antonio de Padua Parish Church, Silang, Cavite", icon: Heart },
+  { time: "3:30 PM", label: "Cocktail hour", detail: "Hillbarn Tagaytay — welcome drinks and photos", icon: Wine },
+  { time: "5:00 PM", label: "Reception", detail: "Hillbarn Tagaytay — dinner, toasts, and dancing", icon: UtensilsCrossed },
+];
+
+const GALLERY_COLORS = ["#7C8B6F", "#B08D57", "#232420", "#A9B79C", "#D9C6A5", "#4A5240"];
+
+const FAQS = [
+  { q: "What should I wear?", a: "Cocktail attire. The ceremony and reception are both outdoors on grass, so we'd gently steer you away from stilettos.", icon: Shirt },
+  { q: "Are kids welcome?", a: "We love your little ones, but we're keeping the evening adults-only so everyone (including you) can relax.", icon: Baby },
+  { q: "Is there parking?", a: "Yes, free on-site parking is available, and we'll also arrange a shuttle from the nearby hotel block.", icon: Car },
+  { q: "Can I bring a plus one?", a: "If your invitation lists a plus one by name, you're all set. Otherwise, we've had to keep the guest list tight — thanks for understanding.", icon: UserPlus },
+];
+
+// --- Google Sheet connection ----------------------------------------------
+// Paste the deployment URL from your Google Apps Script Web App here to make
+// the guest list and RSVP replies live in a Google Sheet instead of the
+// browser. See SETUP.md / the Apps Script code for how to set this up.
+// Leave blank to keep using local browser storage only.
+const GOOGLE_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzJddWZwgVlDTLzEwOau4yxH5HMD_Y6QIVvK40WupzLojcnI-rAtQdjATxbNeiiHE0/exec"; // e.g. "https://script.google.com/macros/s/AKfycb.../exec"
+
+const sheetsConnected = () => Boolean(GOOGLE_SCRIPT_URL);
+
+async function sheetGet(action) {
+  const res = await fetch(`${GOOGLE_SCRIPT_URL}?action=${encodeURIComponent(action)}`);
+  if (!res.ok) throw new Error(`Sheet request failed: ${res.status}`);
+  return res.json();
+}
+
+async function sheetPost(payload) {
+  // text/plain avoids a CORS preflight, which Apps Script web apps don't handle.
+  const res = await fetch(GOOGLE_SCRIPT_URL, {
+    method: "POST",
+    headers: { "Content-Type": "text/plain;charset=utf-8" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(`Sheet request failed: ${res.status}`);
+  return res.json();
+}
+
+// --- Guest list storage --------------------------------------------------
+// Uses the Google Sheet when GOOGLE_SCRIPT_URL is configured. Otherwise uses
+// window.storage when available (Claude artifact preview), otherwise
+// falls back to localStorage so the same code works in a standalone deploy.
+const GUEST_LIST_KEY = "ivanne-lyca-guest-list";
+
+async function loadGuestList() {
+  if (sheetsConnected()) {
+    const data = await sheetGet("guests");
+    return Array.isArray(data.guests) ? data.guests : [];
+  }
+  try {
+    if (typeof window !== "undefined" && window.storage) {
+      const result = await window.storage.get(GUEST_LIST_KEY, false);
+      return result ? JSON.parse(result.value) : [];
+    }
+  } catch {
+    /* key not found or storage unavailable */
+  }
+  try {
+    const raw = localStorage.getItem(GUEST_LIST_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function addGuestRemote(guest) {
+  if (sheetsConnected()) {
+    await sheetPost({ action: "addGuest", ...guest });
+    return;
+  }
+  throw new Error("not-connected");
+}
+
+async function deleteGuestRemote(id) {
+  if (sheetsConnected()) {
+    await sheetPost({ action: "deleteGuest", id });
+    return;
+  }
+  throw new Error("not-connected");
+}
+
+async function saveGuestList(list) {
+  try {
+    if (typeof window !== "undefined" && window.storage) {
+      await window.storage.set(GUEST_LIST_KEY, JSON.stringify(list), false);
+      return;
+    }
+  } catch {
+    /* fall through to localStorage */
+  }
+  try {
+    localStorage.setItem(GUEST_LIST_KEY, JSON.stringify(list));
+  } catch {
+    /* ignore */
+  }
+}
+
+async function submitRsvpRemote(reply) {
+  if (sheetsConnected()) {
+    await sheetPost({ action: "rsvp", ...reply });
+    return true;
+  }
+  return false;
+}
+
+// --- Guest invite encode/decode ------------------------------------------
+// Guest details (party label, names, max pax) are packed straight into the
+// RSVP link itself, so no backend/database is needed to look a guest up —
+// the link is the record.
+function encodeGuestInvite(invite) {
+  const json = JSON.stringify(invite);
+  return btoa(unescape(encodeURIComponent(json)))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+}
+
+function decodeGuestInvite(code) {
+  try {
+    let s = code.replace(/-/g, "+").replace(/_/g, "/");
+    while (s.length % 4) s += "=";
+    return JSON.parse(decodeURIComponent(escape(atob(s))));
+  } catch {
+    return null;
+  }
+}
+
+function buildGuestLink(invite) {
+  const base = `${window.location.origin}${window.location.pathname}`;
+  return `${base}?g=${encodeGuestInvite(invite)}#rsvp`;
+}
+
+function qrCodeUrl(link) {
+  return `https://api.qrserver.com/v1/create-qr-code/?size=220x220&margin=8&data=${encodeURIComponent(link)}`;
+}
+
+function Nav({ active, onNavigate, showRsvp }) {
+  const [open, setOpen] = useState(false);
+  const links = showRsvp ? [...NAV_LINKS, { id: "rsvp", label: "RSVP" }] : NAV_LINKS;
+  return (
+    <nav className="font-body sticky top-0 z-40 bg-[#FAFAF8]/90 backdrop-blur-sm border-b border-[#E2DFD6]">
+      <div className="max-w-5xl mx-auto px-6 flex items-center justify-between h-16">
+        <button onClick={() => onNavigate("hero")} className="font-display text-lg tracking-wide text-[#232420]">
+          I &amp; L
+        </button>
+        <div className="hidden md:flex items-center gap-8">
+          {links.map((l) => (
+            <button
+              key={l.id}
+              onClick={() => onNavigate(l.id)}
+              className={`text-sm tracking-wide transition-colors ${active === l.id ? "text-[#7C8B6F]" : "text-[#232420]/70 hover:text-[#232420]"}`}
+            >
+              {l.label}
+            </button>
+          ))}
+        </div>
+        <button className="md:hidden text-[#232420]" onClick={() => setOpen(!open)} aria-label="Toggle menu">
+          {open ? <X size={22} /> : <Menu size={22} />}
+        </button>
+      </div>
+      {open && (
+        <div className="md:hidden flex flex-col border-t border-[#E2DFD6] bg-[#FAFAF8]">
+          {links.map((l) => (
+            <button
+              key={l.id}
+              onClick={() => { onNavigate(l.id); setOpen(false); }}
+              className="text-left px-6 py-3 text-sm text-[#232420]/80 border-b border-[#E2DFD6]/60"
+            >
+              {l.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </nav>
+  );
+}
+
+function Hero({ onNavigate, showRsvp }) {
+  return (
+    <section id="hero" className="font-body relative overflow-hidden">
+      <div className="max-w-5xl mx-auto px-6 pt-20 pb-24 md:pt-32 md:pb-36 text-center">
+        <p className="font-mono text-xs tracking-[0.3em] uppercase text-[#7C8B6F] mb-6">Together with our families</p>
+        <h1 className="font-display text-[15vw] leading-[0.95] md:text-8xl text-[#232420] font-light">
+          Ivanne <span className="text-[#B08D57] italic">&amp;</span> Lyca
+        </h1>
+        <div className="flex items-center justify-center gap-3 mt-8 mb-4">
+          <span className="h-px w-10 bg-[#232420]/30" />
+          <Heart size={14} className="text-[#7C8B6F]" fill="#7C8B6F" />
+          <span className="h-px w-10 bg-[#232420]/30" />
+        </div>
+        <p className="font-mono text-sm tracking-widest text-[#232420]/70">SATURDAY · MAY 15, 2027 · HILLBARN TAGAYTAY</p>
+        {showRsvp && (
+          <button
+            onClick={() => onNavigate("rsvp")}
+            className="mt-12 font-body text-sm tracking-wide px-8 py-3 bg-[#232420] text-[#FAFAF8] rounded-full hover:bg-[#7C8B6F] transition-colors"
+          >
+            RSVP
+          </button>
+        )}
+      </div>
+      <div className="absolute -bottom-1 left-0 right-0 h-px bg-[#E2DFD6]" />
+    </section>
+  );
+}
+
+function Story() {
+  return (
+    <section id="story" className="font-body max-w-3xl mx-auto px-6 py-24">
+      <SectionEyebrow label="How we got here" />
+      <h2 className="font-display text-4xl md:text-5xl text-[#232420] font-light mb-14">Our story</h2>
+      <div className="relative pl-8 md:pl-10">
+        <div className="absolute left-0 md:left-1 top-2 bottom-2 w-px bg-[#E2DFD6]" />
+        <div className="flex flex-col gap-14">
+          {STORY.map((s, i) => {
+            const Icon = s.icon;
+            return (
+              <div key={i} className="relative">
+                <div className="absolute -left-8 md:-left-10 top-0.5 w-6 h-6 rounded-full bg-[#7C8B6F] flex items-center justify-center">
+                  <Icon size={12} className="text-white" />
+                </div>
+                <p className="font-mono text-xs tracking-widest text-[#B08D57] mb-1">{s.year}</p>
+                <h3 className="font-display text-2xl text-[#232420] mb-2">{s.title}</h3>
+                <p className="text-[#232420]/70 leading-relaxed">{s.copy}</p>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function SectionEyebrow({ label }) {
+  return <p className="font-mono text-xs tracking-[0.3em] uppercase text-[#7C8B6F] mb-3">{label}</p>;
+}
+
+function TicketRow({ time, label, detail, icon: Icon, isLast }) {
+  return (
+    <div className={`flex gap-4 py-5 ${!isLast ? "border-b border-dashed border-[#D9BE84]" : ""}`}>
+      <div className="w-9 h-9 rounded-full bg-[#F7EFDD] flex items-center justify-center shrink-0">
+        <Icon size={16} className="text-[#B08D57]" />
+      </div>
+      <span className="font-mono text-sm text-[#B08D57] w-16 shrink-0 pt-2">{time}</span>
+      <div>
+        <p className="font-display text-lg text-[#232420]">{label}</p>
+        <p className="text-sm text-[#232420]/60 mt-0.5">{detail}</p>
+      </div>
+    </div>
+  );
+}
+
+function Schedule() {
+  return (
+    <section id="schedule" className="font-body bg-gradient-to-b from-[#FBF6EA] to-[#F3E6C4] py-24">
+      <div className="max-w-2xl mx-auto px-6">
+        <p className="font-mono text-xs tracking-[0.3em] uppercase text-[#B08D57] mb-3">The day of</p>
+        <h2 className="font-display text-4xl md:text-5xl text-[#232420] font-light mb-14">Schedule</h2>
+
+        <div className="relative bg-white rounded-2xl shadow-xl border border-[#D9BE84]">
+          <div className="absolute -left-3 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-[#F3E6C4] border border-[#D9BE84]" />
+          <div className="absolute -right-3 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-[#F3E6C4] border border-[#D9BE84]" />
+          <div className="px-8 py-3 border-b border-dashed border-[#D9BE84] flex items-center justify-between bg-[#FBF6EA] rounded-t-2xl">
+            <span className="font-mono text-[10px] tracking-widest text-[#B08D57]">BOARDING PASS</span>
+            <span className="font-mono text-[10px] tracking-widest text-[#B08D57]">HILLBARN TAGAYTAY</span>
+          </div>
+          <div className="px-8">
+            {SCHEDULE.map((s, i) => (
+              <TicketRow key={i} {...s} isLast={i === SCHEDULE.length - 1} />
+            ))}
+          </div>
+          <div className="px-8 py-4 flex items-center gap-2 text-[#B08D57] border-t border-dashed border-[#D9BE84]">
+            <MapPin size={14} />
+            <p className="text-xs">Ceremony: San Antonio de Padua, Silang, Cavite · Reception: Hillbarn Tagaytay</p>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function Gallery() {
+  return (
+    <section id="gallery" className="font-body max-w-5xl mx-auto px-6 py-24">
+      <SectionEyebrow label="A few favorites" />
+      <h2 className="font-display text-4xl md:text-5xl text-[#232420] font-light mb-14">Gallery</h2>
+      <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+        {GALLERY_COLORS.map((c, i) => (
+          <div
+            key={i}
+            className="aspect-square rounded-lg flex items-center justify-center"
+            style={{ backgroundColor: c }}
+          >
+            <Camera size={20} className="text-white/40" />
+          </div>
+        ))}
+      </div>
+      <p className="text-xs text-[#232420]/40 mt-4 font-mono">Swap these placeholders for your own photos</p>
+    </section>
+  );
+}
+
+function GuestCard({ guest, onDelete }) {
+  const [copied, setCopied] = useState(false);
+  const link = buildGuestLink({ label: guest.label, names: guest.names, maxPax: guest.maxPax });
+
+  function handleCopy() {
+    navigator.clipboard?.writeText(link).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    });
+  }
+
+  return (
+    <div className="bg-white border border-[#E2DFD6] rounded-xl p-5 flex flex-col md:flex-row gap-5">
+      <img src={qrCodeUrl(link)} alt={`QR code for ${guest.label}`} className="w-28 h-28 rounded-lg border border-[#E2DFD6] shrink-0" />
+      <div className="flex-1 min-w-0">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="font-display text-lg text-[#232420]">{guest.label}</p>
+            <p className="text-xs text-[#232420]/50 font-mono mt-0.5">
+              {guest.names.join(", ")} · max {guest.maxPax} pax
+            </p>
+          </div>
+          <button onClick={() => onDelete(guest.id)} className="text-[#232420]/30 hover:text-[#B23A3A] transition-colors shrink-0" aria-label="Delete guest">
+            <Trash2 size={16} />
+          </button>
+        </div>
+        <div className="mt-3 flex items-center gap-2 bg-[#F1EFE9] rounded-lg px-3 py-2">
+          <LinkIcon size={14} className="text-[#7C8B6F] shrink-0" />
+          <input readOnly value={link} className="bg-transparent text-xs font-mono text-[#232420]/70 flex-1 min-w-0 outline-none truncate" />
+          <button onClick={handleCopy} className="text-xs shrink-0 px-3 py-1.5 rounded-md bg-[#232420] text-white hover:bg-[#7C8B6F] transition-colors flex items-center gap-1">
+            <Copy size={12} /> {copied ? "Copied" : "Copy"}
+          </button>
+          <a
+            href={link}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-xs shrink-0 px-3 py-1.5 rounded-md border border-[#232420]/20 text-[#232420]/70 hover:border-[#232420]/50 transition-colors"
+          >
+            Open
+          </a>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AdminPage() {
+  const [guests, setGuests] = useState([]);
+  const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [label, setLabel] = useState("");
+  const [names, setNames] = useState([""]);
+  const [maxPax, setMaxPax] = useState(1);
+  const [maxPaxTouched, setMaxPaxTouched] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    refreshGuests();
+  }, []);
+
+  function refreshGuests() {
+    setLoaded(false);
+    setLoadError(false);
+    loadGuestList()
+      .then((list) => {
+        setGuests(list);
+        setLoaded(true);
+      })
+      .catch(() => {
+        setLoadError(true);
+        setLoaded(true);
+      });
+  }
+
+  function updateName(idx, value) {
+    setNames((prev) => {
+      const next = prev.map((n, i) => (i === idx ? value : n));
+      if (!maxPaxTouched) setMaxPax(Math.max(1, next.filter((n) => n.trim()).length));
+      return next;
+    });
+  }
+
+  function addNameField() {
+    setNames((prev) => {
+      const next = [...prev, ""];
+      if (!maxPaxTouched) setMaxPax(next.filter((n) => n.trim()).length || 1);
+      return next;
+    });
+  }
+
+  function removeNameField(idx) {
+    setNames((prev) => {
+      const next = prev.filter((_, i) => i !== idx);
+      if (!maxPaxTouched) setMaxPax(Math.max(1, next.filter((n) => n.trim()).length));
+      return next;
+    });
+  }
+
+  async function handleAddGuest(e) {
+    e.preventDefault();
+    const cleanNames = names.map((n) => n.trim()).filter(Boolean);
+    if (!label.trim() || cleanNames.length === 0) return;
+    const guest = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      label: label.trim(),
+      names: cleanNames,
+      maxPax: Math.max(1, Number(maxPax) || 1),
+    };
+    setSaving(true);
+    try {
+      if (sheetsConnected()) {
+        await addGuestRemote(guest);
+        refreshGuests();
+      } else {
+        const next = [...guests, guest];
+        setGuests(next);
+        saveGuestList(next);
+      }
+      setLabel("");
+      setNames([""]);
+      setMaxPax(1);
+      setMaxPaxTouched(false);
+    } catch {
+      alert("Couldn't save to the Google Sheet. Check the connection and try again.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDelete(id) {
+    try {
+      if (sheetsConnected()) {
+        await deleteGuestRemote(id);
+        refreshGuests();
+      } else {
+        const next = guests.filter((g) => g.id !== id);
+        setGuests(next);
+        saveGuestList(next);
+      }
+    } catch {
+      alert("Couldn't remove that guest from the Google Sheet. Try again.");
+    }
+  }
+
+  function goToSite() {
+    window.location.search = "";
+  }
+
+  function goToPreview() {
+    window.location.search = "preview=1";
+  }
+
+  return (
+    <div className="font-body max-w-3xl mx-auto px-6 py-16">
+      <button onClick={goToSite} className="flex items-center gap-2 text-sm text-[#232420]/60 hover:text-[#232420] mb-8">
+        <ArrowLeft size={16} /> Back to wedding site
+      </button>
+
+      <p className="font-mono text-xs tracking-[0.3em] uppercase text-[#7C8B6F] mb-3">Couple only</p>
+      <h1 className="font-display text-4xl text-[#232420] font-light mb-2">Guest list &amp; invites</h1>
+
+      <div className={`mb-6 text-xs font-mono rounded-lg px-4 py-2.5 inline-flex items-center gap-2 ${
+        sheetsConnected() ? "bg-[#EAF1E4] text-[#4A5240]" : "bg-[#F7EFDD] text-[#B08D57]"
+      }`}>
+        <span className={`w-1.5 h-1.5 rounded-full ${sheetsConnected() ? "bg-[#7C8B6F]" : "bg-[#B08D57]"}`} />
+        {sheetsConnected() ? "Connected to Google Sheet" : "Not connected — saving in this browser only. See SETUP.md to connect a Google Sheet."}
+      </div>
+
+      <p className="text-sm text-[#232420]/60 mb-4">
+        Add each invitation below to generate a unique RSVP link and QR code. The link carries the guest names and pax
+        allowance right in it, so when they open it (or scan the code) their RSVP form is pre-filled just for them.
+      </p>
+      <p className="text-sm text-[#232420]/60 mb-10">
+        The RSVP section is hidden on the public site — visitors without a guest link never see it or a generic form.{" "}
+        <button onClick={goToPreview} className="text-[#7C8B6F] underline underline-offset-2 hover:text-[#232420]">
+          Preview a blank RSVP form
+        </button>{" "}
+        to see how it looks yourself.
+      </p>
+
+      <form onSubmit={handleAddGuest} className="bg-[#F1EFE9] rounded-xl p-6 mb-10 flex flex-col gap-4">
+        <div>
+          <label className="text-xs font-mono tracking-widest uppercase text-[#232420]/50">Invitation label</label>
+          <input
+            value={label}
+            onChange={(e) => setLabel(e.target.value)}
+            placeholder="e.g. The Reyes Family, or Maria Santos"
+            className="mt-2 w-full bg-white border border-[#E2DFD6] rounded-lg px-4 py-3 text-[#232420] outline-none focus:border-[#7C8B6F] transition-colors"
+          />
+        </div>
+
+        <div>
+          <label className="text-xs font-mono tracking-widest uppercase text-[#232420]/50">
+            Family / household names
+          </label>
+          <div className="mt-2 flex flex-col gap-2">
+            {names.map((n, i) => (
+              <div key={i} className="flex items-center gap-2">
+                <input
+                  value={n}
+                  onChange={(e) => updateName(i, e.target.value)}
+                  placeholder={`Guest ${i + 1} full name`}
+                  className="flex-1 bg-white border border-[#E2DFD6] rounded-lg px-4 py-2.5 text-[#232420] outline-none focus:border-[#7C8B6F] transition-colors"
+                />
+                {names.length > 1 && (
+                  <button type="button" onClick={() => removeNameField(i)} className="text-[#232420]/30 hover:text-[#B23A3A] transition-colors shrink-0" aria-label="Remove name">
+                    <X size={18} />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={addNameField}
+            className="mt-3 flex items-center gap-1.5 text-sm text-[#7C8B6F] hover:text-[#232420] transition-colors"
+          >
+            <Plus size={16} /> Add another name to this invite
+          </button>
+        </div>
+
+        <div>
+          <label className="text-xs font-mono tracking-widest uppercase text-[#232420]/50">
+            Max guests allowed to attend
+          </label>
+          <input
+            type="number"
+            min={1}
+            max={Math.max(names.filter((n) => n.trim()).length, 1)}
+            value={maxPax}
+            onChange={(e) => {
+              setMaxPaxTouched(true);
+              setMaxPax(e.target.value);
+            }}
+            className="mt-2 w-32 bg-white border border-[#E2DFD6] rounded-lg px-4 py-2.5 text-[#232420] outline-none focus:border-[#7C8B6F] transition-colors"
+          />
+          <p className="text-xs text-[#232420]/40 mt-2">
+            List everyone in the household above, then set how many of them can actually attend — the guest picks
+            who, up to this number, when they RSVP.
+          </p>
+        </div>
+
+        <button
+          type="submit"
+          disabled={saving}
+          className="mt-2 self-start bg-[#232420] text-white rounded-full px-6 py-2.5 text-sm tracking-wide hover:bg-[#7C8B6F] transition-colors disabled:opacity-50"
+        >
+          {saving ? "Saving…" : "Generate link & QR code"}
+        </button>
+      </form>
+
+      <h2 className="font-display text-2xl text-[#232420] font-light mb-4">
+        {loaded ? `${guests.length} invitation${guests.length === 1 ? "" : "s"} created` : "Loading…"}
+      </h2>
+
+      {loadError && (
+        <p className="text-sm text-[#B23A3A] mb-4">
+          Couldn't reach the Google Sheet. Double-check the deployment URL and that it's deployed with "Anyone" access.
+        </p>
+      )}
+
+      {loaded && guests.length === 0 && !loadError && (
+        <p className="text-sm text-[#232420]/50 flex items-center gap-2">
+          <QrCode size={16} /> No invitations yet — add one above to get started.
+        </p>
+      )}
+
+      <div className="flex flex-col gap-4">
+        {guests.map((g) => (
+          <GuestCard key={g.id} guest={g} onDelete={handleDelete} />
+        ))}
+      </div>
+
+      <p className="text-xs text-[#232420]/40 mt-10 font-mono leading-relaxed">
+        {sheetsConnected()
+          ? "Guests and RSVP replies are both saved to your connected Google Sheet, viewable/editable there anytime."
+          : "Note: each link is self-contained (no shared database), so it personalizes invites without needing one. But guests and replies are only saved in this browser right now — see SETUP.md to connect a Google Sheet so everything is saved centrally."}
+      </p>
+    </div>
+  );
+}
+
+function parseInviteFromUrl() {
+  if (typeof window === "undefined") return null;
+  const params = new URLSearchParams(window.location.search);
+  const g = params.get("g");
+  if (!g) return null;
+  const decoded = decodeGuestInvite(g);
+  return decoded && Array.isArray(decoded.names) && decoded.names.length > 0 ? decoded : null;
+}
+
+function RSVP() {
+  const initialInvite = parseInviteFromUrl();
+  const isPreview = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("preview") === "1";
+
+  const [submitted, setSubmitted] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const [attending, setAttending] = useState("yes");
+  const [name, setName] = useState("");
+  const [guestCount, setGuestCount] = useState("Just me");
+  const [message, setMessage] = useState("");
+  const [invite, setInvite] = useState(initialInvite);
+  const [checkedNames, setCheckedNames] = useState(
+    initialInvite ? initialInvite.names.slice(0, initialInvite.maxPax) : []
+  );
+
+  if (!invite && !isPreview) return null;
+
+  function toggleName(n) {
+    setCheckedNames((prev) => {
+      if (prev.includes(n)) return prev.filter((x) => x !== n);
+      if (invite && prev.length >= invite.maxPax) return prev;
+      return [...prev, n];
+    });
+  }
+
+  const confirmedNames = invite ? checkedNames : name ? [name] : [];
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    setSubmitting(true);
+    setSaveFailed(false);
+    try {
+      await submitRsvpRemote({
+        label: invite ? invite.label : name,
+        attendingNames: confirmedNames,
+        attending,
+        guestCount: invite ? confirmedNames.length : guestCount,
+        message,
+      });
+    } catch {
+      setSaveFailed(true);
+    } finally {
+      setSubmitting(false);
+      setSubmitted(true);
+    }
+  }
+
+  return (
+    <section id="rsvp" className="font-body bg-[#F1EFE9] py-24">
+      <div className="max-w-lg mx-auto px-6">
+        <SectionEyebrow label="Kindly reply by Sept 1" />
+        <h2 className="font-display text-4xl md:text-5xl text-[#232420] font-light mb-3">RSVP</h2>
+        {invite && (
+          <p className="text-sm text-[#232420]/60 mb-8">
+            You're invited, <span className="text-[#232420] font-medium">{invite.label}</span> — up to {invite.maxPax}{" "}
+            guest{invite.maxPax === 1 ? "" : "s"}.
+          </p>
+        )}
+        {!invite && <div className="mb-2" />}
+
+        {submitted ? (
+          <div className="bg-white rounded-xl p-8 text-center border border-[#E2DFD6]">
+            <Check size={28} className="mx-auto text-[#7C8B6F] mb-3" />
+            <p className="font-display text-xl text-[#232420] mb-1">
+              Thank you{confirmedNames.length ? `, ${confirmedNames.join(" & ")}` : ""}.
+            </p>
+            <p className="text-sm text-[#232420]/60">
+              {attending === "yes" ? "We can't wait to celebrate with you." : "You'll be missed — thank you for letting us know."}
+            </p>
+            {saveFailed && (
+              <p className="text-xs text-[#B08D57] mt-3">
+                Heads up — we couldn't reach the guest book to save this automatically. Please let the couple know directly just in case.
+              </p>
+            )}
+          </div>
+        ) : (
+          <form onSubmit={handleSubmit} className="flex flex-col gap-5">
+            {invite ? (
+              <div>
+                <label className="text-xs font-mono tracking-widest uppercase text-[#232420]/50">Who's coming?</label>
+                <div className="mt-2 flex flex-col gap-2">
+                  {invite.names.map((n) => {
+                    const isChecked = checkedNames.includes(n);
+                    const atLimit = checkedNames.length >= invite.maxPax && !isChecked;
+                    return (
+                      <label
+                        key={n}
+                        className={`flex items-center gap-3 bg-white border border-[#E2DFD6] rounded-lg px-4 py-3 ${
+                          atLimit ? "opacity-40 cursor-not-allowed" : "cursor-pointer"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          disabled={atLimit}
+                          onChange={() => toggleName(n)}
+                          className="accent-[#7C8B6F] w-4 h-4"
+                        />
+                        <span className="text-[#232420]">{n}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+                <p className="text-xs text-[#232420]/40 mt-2 font-mono">
+                  {checkedNames.length} of {invite.maxPax} attending
+                  {checkedNames.length >= invite.maxPax ? " — limit reached" : ""}
+                </p>
+              </div>
+            ) : (
+              <div>
+                <label className="text-xs font-mono tracking-widest uppercase text-[#232420]/50">Full name</label>
+                <input
+                  required
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  className="mt-2 w-full bg-white border border-[#E2DFD6] rounded-lg px-4 py-3 text-[#232420] outline-none focus:border-[#7C8B6F] transition-colors"
+                  placeholder="Jamie Rivera"
+                />
+              </div>
+            )}
+
+            <div>
+              <label className="text-xs font-mono tracking-widest uppercase text-[#232420]/50">Will you attend?</label>
+              <div className="mt-2 grid grid-cols-2 gap-3">
+                {["yes", "no"].map((v) => (
+                  <button
+                    type="button"
+                    key={v}
+                    onClick={() => setAttending(v)}
+                    className={`py-3 rounded-lg border text-sm tracking-wide transition-colors ${
+                      attending === v
+                        ? "bg-[#232420] text-[#FAFAF8] border-[#232420]"
+                        : "bg-white text-[#232420]/70 border-[#E2DFD6] hover:border-[#232420]/40"
+                    }`}
+                  >
+                    {v === "yes" ? "Joyfully accept" : "Regretfully decline"}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {attending === "yes" && !invite && (
+              <div>
+                <label className="text-xs font-mono tracking-widest uppercase text-[#232420]/50">Guests attending</label>
+                <select
+                  value={guestCount}
+                  onChange={(e) => setGuestCount(e.target.value)}
+                  className="mt-2 w-full bg-white border border-[#E2DFD6] rounded-lg px-4 py-3 text-[#232420] outline-none focus:border-[#7C8B6F]"
+                >
+                  <option>Just me</option>
+                  <option>Me + 1</option>
+                  <option>Me + 2</option>
+                </select>
+              </div>
+            )}
+
+            <div>
+              <label className="text-xs font-mono tracking-widest uppercase text-[#232420]/50">Message (optional)</label>
+              <textarea
+                rows={3}
+                value={message}
+                onChange={(e) => setMessage(e.target.value)}
+                className="mt-2 w-full bg-white border border-[#E2DFD6] rounded-lg px-4 py-3 text-[#232420] outline-none focus:border-[#7C8B6F] resize-none"
+                placeholder="A note for the couple"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={submitting}
+              className="mt-2 bg-[#7C8B6F] text-white rounded-full py-3 text-sm tracking-wide hover:bg-[#232420] transition-colors disabled:opacity-50"
+            >
+              {submitting ? "Sending…" : "Send RSVP"}
+            </button>
+          </form>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function FAQItem({ q, a, icon: Icon, isOpen, onToggle }) {
+  return (
+    <div className="border-b border-[#E2DFD6]">
+      <button onClick={onToggle} className="w-full flex items-center justify-between py-5 text-left gap-4">
+        <span className="flex items-center gap-3">
+          <Icon size={16} className="text-[#7C8B6F] shrink-0" />
+          <span className="font-display text-lg text-[#232420]">{q}</span>
+        </span>
+        <ChevronDown size={18} className={`text-[#7C8B6F] transition-transform shrink-0 ${isOpen ? "rotate-180" : ""}`} />
+      </button>
+      {isOpen && <p className="text-sm text-[#232420]/65 leading-relaxed pb-5 pl-7 pr-8">{a}</p>}
+    </div>
+  );
+}
+
+function FAQ() {
+  const [openIdx, setOpenIdx] = useState(0);
+  return (
+    <section id="faq" className="font-body max-w-2xl mx-auto px-6 py-24">
+      <SectionEyebrow label="Good to know" />
+      <h2 className="font-display text-4xl md:text-5xl text-[#232420] font-light mb-10">FAQ</h2>
+      <div>
+        {FAQS.map((f, i) => (
+          <FAQItem key={i} {...f} isOpen={openIdx === i} onToggle={() => setOpenIdx(openIdx === i ? -1 : i)} />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function Footer() {
+  return (
+    <footer className="font-body border-t border-[#E2DFD6] py-10 text-center">
+      <div className="flex items-center justify-center gap-2 mb-2">
+        <span className="h-px w-6 bg-[#232420]/30" />
+        <Heart size={12} className="text-[#7C8B6F]" fill="#7C8B6F" />
+        <span className="h-px w-6 bg-[#232420]/30" />
+      </div>
+      <p className="font-mono text-xs text-[#232420]/40 tracking-wide">IVANNE &amp; LYCA · MAY 15, 2027</p>
+      <button
+        onClick={() => { window.location.search = "admin=1"; }}
+        className="mt-3 text-[11px] text-[#232420]/25 hover:text-[#232420]/50 transition-colors"
+      >
+        Guest list manager (couple only)
+      </button>
+    </footer>
+  );
+}
+
+export default function WeddingWebsite() {
+  const [active, setActive] = useState("hero");
+  const isAdmin =
+    typeof window !== "undefined" && new URLSearchParams(window.location.search).get("admin") === "1";
+  const isPreview =
+    typeof window !== "undefined" && new URLSearchParams(window.location.search).get("preview") === "1";
+  const hasInvite = !!parseInviteFromUrl();
+  const showRsvp = hasInvite || isPreview;
+
+  function handleNavigate(id) {
+    setActive(id);
+    document.getElementById(id)?.scrollIntoView({ behavior: "smooth" });
+  }
+
+  if (isAdmin) {
+    return (
+      <div className="bg-[#FAFAF8] min-h-screen">
+        <style>{FONT_STYLES}</style>
+        <AdminPage />
+      </div>
+    );
+  }
+
+  return (
+    <div className="bg-[#FAFAF8] min-h-screen">
+      <style>{FONT_STYLES}</style>
+      <Nav active={active} onNavigate={handleNavigate} showRsvp={showRsvp} />
+      <Hero onNavigate={handleNavigate} showRsvp={showRsvp} />
+      <Story />
+      <Schedule />
+      <Gallery />
+      <RSVP />
+      <FAQ />
+      <Footer />
+    </div>
+  );
+}
