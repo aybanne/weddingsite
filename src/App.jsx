@@ -178,8 +178,8 @@ function qrCodeUrl(link) {
 // security (it's client-side, visible in the bundle if someone inspects the
 // source) — it just keeps casual visitors from stumbling into the admin
 // page. Change these before sharing your site.
-const ADMIN_USERNAME = "ivanne";
-const ADMIN_PASSWORD = "changeme123";
+const ADMIN_USERNAME = "ivannelyca";
+const ADMIN_PASSWORD = "May152027!";
 const ADMIN_SESSION_KEY = "ivanne-lyca-admin-authed";
 
 function isAdminAuthed() {
