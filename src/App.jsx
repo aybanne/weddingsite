@@ -50,7 +50,7 @@ const FAQS = [
 // the guest list and RSVP replies live in a Google Sheet instead of the
 // browser. See SETUP.md / the Apps Script code for how to set this up.
 // Leave blank to keep using local browser storage only.
-const GOOGLE_SCRIPT_URL = ""; // e.g. "https://script.google.com/macros/s/AKfycb.../exec"
+const GOOGLE_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzJddWZwgVlDTLzEwOau4yxH5HMD_Y6QIVvK40WupzLojcnI-rAtQdjATxbNeiiHE0/exec"; // e.g. "https://script.google.com/macros/s/AKfycb.../exec"
 
 const sheetsConnected = () => Boolean(GOOGLE_SCRIPT_URL);
 
@@ -170,6 +170,16 @@ async function setResponseLock(id, locked) {
   await sheetPost({ action: "setLock", id, locked });
 }
 
+async function loadGalleryPhotos() {
+  if (!sheetsConnected()) return [];
+  try {
+    const data = await sheetGet({ action: "gallery" });
+    return Array.isArray(data.photos) ? data.photos.filter(Boolean) : [];
+  } catch {
+    return [];
+  }
+}
+
 // --- Guest invite encode/decode ------------------------------------------
 // Guest details (party label, names, max pax) are packed straight into the
 // RSVP link itself, so no backend/database is needed to look a guest up —
@@ -206,8 +216,8 @@ function qrCodeUrl(link) {
 // security (it's client-side, visible in the bundle if someone inspects the
 // source) — it just keeps casual visitors from stumbling into the admin
 // page. Change these before sharing your site.
-const ADMIN_USERNAME = "ivanne";
-const ADMIN_PASSWORD = "changeme123";
+const ADMIN_USERNAME = "ivannelyca";
+const ADMIN_PASSWORD = "May152027!";
 const ADMIN_SESSION_KEY = "ivanne-lyca-admin-authed";
 
 function isAdminAuthed() {
@@ -396,23 +406,67 @@ function Schedule() {
   );
 }
 
+const GALLERY_PHOTO_EXTENSIONS = ["jpg", "jpeg", "png", "webp"];
+
+function GalleryImage({ index, color }) {
+  const [extIndex, setExtIndex] = useState(0);
+  const [failed, setFailed] = useState(false);
+
+  if (failed) {
+    return (
+      <div className="aspect-square rounded-lg flex items-center justify-center" style={{ backgroundColor: color }}>
+        <Camera size={20} className="text-white/40" />
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={`/gallery/photo${index + 1}.${GALLERY_PHOTO_EXTENSIONS[extIndex]}`}
+      alt={`Wedding gallery photo ${index + 1}`}
+      className="aspect-square rounded-lg object-cover w-full h-full"
+      onError={() => {
+        if (extIndex < GALLERY_PHOTO_EXTENSIONS.length - 1) setExtIndex(extIndex + 1);
+        else setFailed(true);
+      }}
+    />
+  );
+}
+
 function Gallery() {
+  const [sheetPhotos, setSheetPhotos] = useState([]);
+  const [checkedSheet, setCheckedSheet] = useState(false);
+
+  useEffect(() => {
+    loadGalleryPhotos()
+      .then((photos) => setSheetPhotos(photos))
+      .finally(() => setCheckedSheet(true));
+  }, []);
+
+  const usingSheetPhotos = checkedSheet && sheetPhotos.length > 0;
+
   return (
     <section id="gallery" className="font-body max-w-5xl mx-auto px-6 py-24">
       <SectionEyebrow label="A few favorites" />
       <h2 className="font-display text-4xl md:text-5xl text-[#232420] font-light mb-14">Gallery</h2>
       <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-        {GALLERY_COLORS.map((c, i) => (
-          <div
-            key={i}
-            className="aspect-square rounded-lg flex items-center justify-center"
-            style={{ backgroundColor: c }}
-          >
-            <Camera size={20} className="text-white/40" />
-          </div>
-        ))}
+        {usingSheetPhotos
+          ? sheetPhotos.map((url, i) => (
+              <img
+                key={i}
+                src={url}
+                alt={`Wedding gallery photo ${i + 1}`}
+                className="aspect-square rounded-lg object-cover w-full h-full bg-[#F1EFE9]"
+                loading="lazy"
+              />
+            ))
+          : GALLERY_COLORS.map((c, i) => <GalleryImage key={i} index={i} color={c} />)}
       </div>
-      <p className="text-xs text-[#232420]/40 mt-4 font-mono">Swap these placeholders for your own photos</p>
+      <p className="text-xs text-[#232420]/40 mt-4 font-mono">
+        {usingSheetPhotos
+          ? "Synced from your Google Sheet — add or change links there anytime, no redeploy needed"
+          : "Drop photos into public/gallery/, or add image links to a Gallery tab in your sheet"}
+      </p>
     </section>
   );
 }
