@@ -462,12 +462,7 @@ function Gallery() {
             ))
           : GALLERY_COLORS.map((c, i) => <GalleryImage key={i} index={i} color={c} />)}
       </div>
-      <p className="text-xs text-[#232420]/40 mt-4 font-mono">
-        {usingSheetPhotos
-          ? "Synced from your Google Sheet — add or change links there anytime, no redeploy needed"
-          : "Drop photos into public/gallery/, or add image links to a Gallery tab in your sheet"}
-      </p>
-    </section>
+         </section>
   );
 }
 
