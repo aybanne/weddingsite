@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import {
   Heart, ChevronDown, Check, Menu, X, MapPin, Clock, Camera,
   Home, Gem, PartyPopper, Users, Wine, UtensilsCrossed,
-  Shirt, Baby, Car, UserPlus, Plus, Trash2, Copy, QrCode, ArrowLeft, Link as LinkIcon,
+  Shirt, Baby, Car, UserPlus, Plus, Trash2, Copy, QrCode, ArrowLeft, Link as LinkIcon, Download, Lock, Unlock, Pencil,
 } from "lucide-react";
 
 const FONT_STYLES = `
@@ -47,7 +47,7 @@ const FAQS = [
 // the guest list and RSVP replies live in a Google Sheet instead of the
 // browser. See SETUP.md / the Apps Script code for how to set this up.
 // Leave blank to keep using local browser storage only.
-const GOOGLE_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzJddWZwgVlDTLzEwOau4yxH5HMD_Y6QIVvK40WupzLojcnI-rAtQdjATxbNeiiHE0/exec"; // e.g. "https://script.google.com/macros/s/AKfycb.../exec"
+const GOOGLE_SCRIPT_URL = ""; // e.g. "https://script.google.com/macros/s/AKfycb.../exec"
 
 const sheetsConnected = () => Boolean(GOOGLE_SCRIPT_URL);
 
@@ -112,6 +112,14 @@ async function deleteGuestRemote(id) {
   throw new Error("not-connected");
 }
 
+async function updateGuestRemote(guest) {
+  if (sheetsConnected()) {
+    await sheetPost({ action: "updateGuest", ...guest });
+    return;
+  }
+  throw new Error("not-connected");
+}
+
 async function saveGuestList(list) {
   try {
     if (typeof window !== "undefined" && window.storage) {
@@ -140,6 +148,23 @@ async function fetchExistingResponse(id) {
   if (!sheetsConnected() || !id) return null;
   const data = await sheetGet({ action: "response", id });
   return data.response || null;
+}
+
+async function fetchGuestById(id) {
+  if (!sheetsConnected() || !id) return null;
+  const data = await sheetGet({ action: "guest", id });
+  return data.guest || null;
+}
+
+async function loadResponses() {
+  if (!sheetsConnected()) return [];
+  const data = await sheetGet({ action: "responses" });
+  return Array.isArray(data.responses) ? data.responses : [];
+}
+
+async function setResponseLock(id, locked) {
+  if (!sheetsConnected()) throw new Error("not-connected");
+  await sheetPost({ action: "setLock", id, locked });
 }
 
 // --- Guest invite encode/decode ------------------------------------------
@@ -364,9 +389,18 @@ function Gallery() {
   );
 }
 
-function GuestCard({ guest, onDelete }) {
+function GuestCard({ guest, onDelete, onUpdate }) {
   const [copied, setCopied] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+  const [isEditing, setIsEditing] = useState(false);
+  const [editLabel, setEditLabel] = useState(guest.label);
+  const [editNames, setEditNames] = useState(guest.names.length ? [...guest.names] : [""]);
+  const [editMaxPax, setEditMaxPax] = useState(guest.maxPax);
+  const [savingEdit, setSavingEdit] = useState(false);
+
   const link = buildGuestLink(guest);
+  const qrUrl = qrCodeUrl(link);
+  const fileName = `${guest.label.trim().replace(/[^a-z0-9]+/gi, "-").toLowerCase() || "guest"}-qr.png`;
 
   function handleCopy() {
     navigator.clipboard?.writeText(link).then(() => {
@@ -375,9 +409,150 @@ function GuestCard({ guest, onDelete }) {
     });
   }
 
+  async function handleDownloadQr() {
+    setDownloading(true);
+    try {
+      const res = await fetch(qrUrl);
+      const blob = await res.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = objectUrl;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(objectUrl);
+    } catch {
+      // Fallback if the browser blocks the cross-origin fetch: open it so
+      // they can right-click > Save image as manually.
+      window.open(qrUrl, "_blank");
+    } finally {
+      setDownloading(false);
+    }
+  }
+
+  function startEditing() {
+    setEditLabel(guest.label);
+    setEditNames(guest.names.length ? [...guest.names] : [""]);
+    setEditMaxPax(guest.maxPax);
+    setIsEditing(true);
+  }
+
+  function updateEditName(idx, value) {
+    setEditNames((prev) => prev.map((n, i) => (i === idx ? value : n)));
+  }
+
+  function addEditNameField() {
+    setEditNames((prev) => [...prev, ""]);
+  }
+
+  function removeEditNameField(idx) {
+    setEditNames((prev) => prev.filter((_, i) => i !== idx));
+  }
+
+  async function handleSaveEdit() {
+    const cleanNames = editNames.map((n) => n.trim()).filter(Boolean);
+    if (!editLabel.trim() || cleanNames.length === 0) return;
+    setSavingEdit(true);
+    try {
+      const ok = await onUpdate({
+        ...guest,
+        label: editLabel.trim(),
+        names: cleanNames,
+        maxPax: Math.max(1, Number(editMaxPax) || 1),
+      });
+      if (ok) setIsEditing(false);
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
+  if (isEditing) {
+    return (
+      <div className="bg-white border border-[#7C8B6F] rounded-xl p-5 flex flex-col gap-4">
+        <div>
+          <label className="text-xs font-mono tracking-widest uppercase text-[#232420]/50">Invitation label</label>
+          <input
+            value={editLabel}
+            onChange={(e) => setEditLabel(e.target.value)}
+            className="mt-2 w-full bg-white border border-[#E2DFD6] rounded-lg px-4 py-2.5 text-[#232420] outline-none focus:border-[#7C8B6F] transition-colors"
+          />
+        </div>
+
+        <div>
+          <label className="text-xs font-mono tracking-widest uppercase text-[#232420]/50">Family / household names</label>
+          <div className="mt-2 flex flex-col gap-2">
+            {editNames.map((n, i) => (
+              <div key={i} className="flex items-center gap-2">
+                <input
+                  value={n}
+                  onChange={(e) => updateEditName(i, e.target.value)}
+                  placeholder={`Guest ${i + 1} full name`}
+                  className="flex-1 bg-white border border-[#E2DFD6] rounded-lg px-4 py-2 text-[#232420] outline-none focus:border-[#7C8B6F] transition-colors"
+                />
+                {editNames.length > 1 && (
+                  <button type="button" onClick={() => removeEditNameField(i)} className="text-[#232420]/30 hover:text-[#B23A3A] transition-colors shrink-0" aria-label="Remove name">
+                    <X size={16} />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={addEditNameField}
+            className="mt-2 flex items-center gap-1.5 text-sm text-[#7C8B6F] hover:text-[#232420] transition-colors"
+          >
+            <Plus size={14} /> Add another name
+          </button>
+        </div>
+
+        <div>
+          <label className="text-xs font-mono tracking-widest uppercase text-[#232420]/50">Max guests allowed to attend</label>
+          <input
+            type="number"
+            min={1}
+            value={editMaxPax}
+            onChange={(e) => setEditMaxPax(e.target.value)}
+            className="mt-2 w-32 bg-white border border-[#E2DFD6] rounded-lg px-4 py-2 text-[#232420] outline-none focus:border-[#7C8B6F] transition-colors"
+          />
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            onClick={handleSaveEdit}
+            disabled={savingEdit}
+            className="text-sm px-4 py-2 rounded-full bg-[#232420] text-white hover:bg-[#7C8B6F] transition-colors disabled:opacity-50"
+          >
+            {savingEdit ? "Saving…" : "Save changes"}
+          </button>
+          <button
+            onClick={() => setIsEditing(false)}
+            disabled={savingEdit}
+            className="text-sm px-4 py-2 rounded-full border border-[#232420]/20 text-[#232420]/70 hover:border-[#232420]/50 transition-colors"
+          >
+            Cancel
+          </button>
+        </div>
+        <p className="text-xs text-[#232420]/40">
+          The invite link and QR code stay the same after editing — you don't need to reshare them.
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="bg-white border border-[#E2DFD6] rounded-xl p-5 flex flex-col md:flex-row gap-5">
-      <img src={qrCodeUrl(link)} alt={`QR code for ${guest.label}`} className="w-28 h-28 rounded-lg border border-[#E2DFD6] shrink-0" />
+      <div className="shrink-0 flex flex-col items-center gap-2">
+        <img src={qrUrl} alt={`QR code for ${guest.label}`} className="w-28 h-28 rounded-lg border border-[#E2DFD6]" />
+        <button
+          onClick={handleDownloadQr}
+          disabled={downloading}
+          className="text-[11px] shrink-0 px-2.5 py-1 rounded-md border border-[#232420]/20 text-[#232420]/60 hover:border-[#232420]/50 hover:text-[#232420] transition-colors flex items-center gap-1 disabled:opacity-50"
+        >
+          <Download size={11} /> {downloading ? "Saving…" : "Download"}
+        </button>
+      </div>
       <div className="flex-1 min-w-0">
         <div className="flex items-start justify-between gap-3">
           <div>
@@ -386,9 +561,14 @@ function GuestCard({ guest, onDelete }) {
               {guest.names.join(", ")} · max {guest.maxPax} pax
             </p>
           </div>
-          <button onClick={() => onDelete(guest.id)} className="text-[#232420]/30 hover:text-[#B23A3A] transition-colors shrink-0" aria-label="Delete guest">
-            <Trash2 size={16} />
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            <button onClick={startEditing} className="text-[#232420]/30 hover:text-[#7C8B6F] transition-colors" aria-label="Edit guest">
+              <Pencil size={16} />
+            </button>
+            <button onClick={() => onDelete(guest.id)} className="text-[#232420]/30 hover:text-[#B23A3A] transition-colors" aria-label="Delete guest">
+              <Trash2 size={16} />
+            </button>
+          </div>
         </div>
         <div className="mt-3 flex items-center gap-2 bg-[#F1EFE9] rounded-lg px-3 py-2">
           <LinkIcon size={14} className="text-[#7C8B6F] shrink-0" />
@@ -467,6 +647,45 @@ function AdminGate({ children }) {
   );
 }
 
+function ResponseRow({ response, onToggleLock }) {
+  const [busy, setBusy] = useState(false);
+  const isLocked = response.locked !== false;
+
+  async function handleToggle() {
+    setBusy(true);
+    try {
+      await onToggleLock(response.id, !isLocked);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="bg-white border border-[#E2DFD6] rounded-xl p-4 flex items-start justify-between gap-4">
+      <div className="min-w-0">
+        <p className="font-display text-base text-[#232420]">{response.label}</p>
+        <p className="text-xs text-[#232420]/60 mt-0.5">
+          {response.attending === "yes" ? "Attending" : "Not attending"}
+          {response.attendingNames ? ` — ${response.attendingNames}` : ""}
+        </p>
+        {response.message && <p className="text-xs text-[#232420]/40 mt-1 italic">"{response.message}"</p>}
+      </div>
+      <button
+        onClick={handleToggle}
+        disabled={busy || !response.id}
+        className={`shrink-0 text-xs px-3 py-1.5 rounded-md border flex items-center gap-1.5 transition-colors disabled:opacity-50 ${
+          isLocked
+            ? "border-[#232420]/20 text-[#232420]/60 hover:border-[#232420]/50"
+            : "border-[#7C8B6F] text-[#7C8B6F] bg-[#EAF1E4]"
+        }`}
+      >
+        {isLocked ? <Lock size={12} /> : <Unlock size={12} />}
+        {busy ? "…" : isLocked ? "Locked" : "Unlocked"}
+      </button>
+    </div>
+  );
+}
+
 function AdminPage() {
   const [guests, setGuests] = useState([]);
   const [loaded, setLoaded] = useState(false);
@@ -476,10 +695,30 @@ function AdminPage() {
   const [maxPax, setMaxPax] = useState(1);
   const [maxPaxTouched, setMaxPaxTouched] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [responses, setResponses] = useState([]);
+  const [responsesLoaded, setResponsesLoaded] = useState(false);
 
   useEffect(() => {
     refreshGuests();
+    if (sheetsConnected()) refreshResponses();
   }, []);
+
+  function refreshResponses() {
+    setResponsesLoaded(false);
+    loadResponses()
+      .then((list) => setResponses(list))
+      .catch(() => setResponses([]))
+      .finally(() => setResponsesLoaded(true));
+  }
+
+  async function handleToggleLock(id, locked) {
+    try {
+      await setResponseLock(id, locked);
+      refreshResponses();
+    } catch {
+      alert("Couldn't update that response's lock. Try again.");
+    }
+  }
 
   function refreshGuests() {
     setLoaded(false);
@@ -562,6 +801,23 @@ function AdminPage() {
       }
     } catch {
       alert("Couldn't remove that guest from the Google Sheet. Try again.");
+    }
+  }
+
+  async function handleUpdate(updatedGuest) {
+    try {
+      if (sheetsConnected()) {
+        await updateGuestRemote(updatedGuest);
+        refreshGuests();
+      } else {
+        const next = guests.map((g) => (g.id === updatedGuest.id ? updatedGuest : g));
+        setGuests(next);
+        saveGuestList(next);
+      }
+      return true;
+    } catch {
+      alert("Couldn't save changes to the Google Sheet. Try again.");
+      return false;
     }
   }
 
@@ -700,9 +956,29 @@ function AdminPage() {
 
       <div className="flex flex-col gap-4">
         {guests.map((g) => (
-          <GuestCard key={g.id} guest={g} onDelete={handleDelete} />
+          <GuestCard key={g.id} guest={g} onDelete={handleDelete} onUpdate={handleUpdate} />
         ))}
       </div>
+
+      {sheetsConnected() && (
+        <>
+          <h2 className="font-display text-2xl text-[#232420] font-light mb-2 mt-14">
+            {responsesLoaded ? `${responses.length} RSVP repl${responses.length === 1 ? "y" : "ies"}` : "Loading replies…"}
+          </h2>
+          <p className="text-xs text-[#232420]/40 mb-4">
+            Replies are locked by default once submitted. Click a reply to unlock it and let that guest resubmit —
+            it locks again automatically once they do.
+          </p>
+          <div className="flex flex-col gap-3">
+            {responses.map((r, i) => (
+              <ResponseRow key={r.id || i} response={r} onToggleLock={handleToggleLock} />
+            ))}
+          </div>
+          {responsesLoaded && responses.length === 0 && (
+            <p className="text-sm text-[#232420]/50">No RSVP replies yet.</p>
+          )}
+        </>
+      )}
 
       <p className="text-xs text-[#232420]/40 mt-10 font-mono leading-relaxed">
         {sheetsConnected()
@@ -742,11 +1018,25 @@ function RSVP() {
 
   useEffect(() => {
     if (!initialInvite || !initialInvite.id) return;
-    fetchExistingResponse(initialInvite.id)
-      .then((res) => {
+
+    async function init() {
+      // Re-check the guest's current details from the sheet, in case the
+      // admin edited names/pax after this link was already shared. Falls
+      // back to what's encoded in the URL if this fails or isn't connected.
+      try {
+        const freshGuest = await fetchGuestById(initialInvite.id);
+        if (freshGuest) {
+          setInvite((prev) => ({ ...prev, label: freshGuest.label, names: freshGuest.names, maxPax: freshGuest.maxPax }));
+          setCheckedNames((prev) => prev.filter((n) => freshGuest.names.includes(n)).slice(0, freshGuest.maxPax));
+        }
+      } catch {
+        /* keep using the URL-encoded invite details */
+      }
+
+      try {
+        const res = await fetchExistingResponse(initialInvite.id);
         if (res && res.label) {
           setExistingResponse(res);
-          setSubmitted(true);
           setAttending(res.attending || "yes");
           setMessage(res.message || "");
           setCheckedNames(
@@ -754,14 +1044,21 @@ function RSVP() {
               ? String(res.attendingNames).split(",").map((s) => s.trim()).filter(Boolean)
               : []
           );
+          const isLocked = res.locked !== false; // treat missing/blank as locked, matching prior behavior
+          if (isLocked) setSubmitted(true);
         }
-      })
-      .catch(() => {
+      } catch {
         /* if this fails, just fall back to letting them fill out the form */
-      })
-      .finally(() => setCheckingExisting(false));
+      }
+
+      setCheckingExisting(false);
+    }
+
+    init();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const isReopened = existingResponse && existingResponse.locked === false && !submitted;
 
   if (!invite && !isPreview) return null;
 
@@ -835,6 +1132,12 @@ function RSVP() {
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="flex flex-col gap-5">
+            {isReopened && (
+              <p className="text-xs text-[#B08D57] bg-[#F7EFDD] rounded-lg px-4 py-3">
+                You already responded before, but the couple reopened this so you can update it. Your previous answer
+                is filled in below — change anything and resend.
+              </p>
+            )}
             {invite ? (
               <div>
                 <label className="text-xs font-mono tracking-widest uppercase text-[#232420]/50">Who's coming?</label>
@@ -930,7 +1233,7 @@ function RSVP() {
               disabled={submitting}
               className="mt-2 bg-[#7C8B6F] text-white rounded-full py-3 text-sm tracking-wide hover:bg-[#232420] transition-colors disabled:opacity-50"
             >
-              {submitting ? "Sending…" : "Send RSVP"}
+              {submitting ? "Sending…" : isReopened ? "Update RSVP" : "Send RSVP"}
             </button>
           </form>
         )}
