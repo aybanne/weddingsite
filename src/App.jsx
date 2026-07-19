@@ -51,8 +51,9 @@ const GOOGLE_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzJddWZwgVlDT
 
 const sheetsConnected = () => Boolean(GOOGLE_SCRIPT_URL);
 
-async function sheetGet(action) {
-  const res = await fetch(`${GOOGLE_SCRIPT_URL}?action=${encodeURIComponent(action)}`);
+async function sheetGet(params) {
+  const query = typeof params === "string" ? `action=${encodeURIComponent(params)}` : new URLSearchParams(params).toString();
+  const res = await fetch(`${GOOGLE_SCRIPT_URL}?${query}`);
   if (!res.ok) throw new Error(`Sheet request failed: ${res.status}`);
   return res.json();
 }
@@ -135,6 +136,12 @@ async function submitRsvpRemote(reply) {
   return false;
 }
 
+async function fetchExistingResponse(id) {
+  if (!sheetsConnected() || !id) return null;
+  const data = await sheetGet({ action: "response", id });
+  return data.response || null;
+}
+
 // --- Guest invite encode/decode ------------------------------------------
 // Guest details (party label, names, max pax) are packed straight into the
 // RSVP link itself, so no backend/database is needed to look a guest up —
@@ -157,13 +164,39 @@ function decodeGuestInvite(code) {
   }
 }
 
-function buildGuestLink(invite) {
+function buildGuestLink(guest) {
   const base = `${window.location.origin}${window.location.pathname}`;
-  return `${base}?g=${encodeGuestInvite(invite)}#rsvp`;
+  return `${base}?g=${encodeGuestInvite({ id: guest.id, label: guest.label, names: guest.names, maxPax: guest.maxPax })}#rsvp`;
 }
 
 function qrCodeUrl(link) {
   return `https://api.qrserver.com/v1/create-qr-code/?size=220x220&margin=8&data=${encodeURIComponent(link)}`;
+}
+
+// --- Admin login -----------------------------------------------------------
+// Simple username/password gate for the guest manager. This is NOT strong
+// security (it's client-side, visible in the bundle if someone inspects the
+// source) — it just keeps casual visitors from stumbling into the admin
+// page. Change these before sharing your site.
+const ADMIN_USERNAME = "ivanne";
+const ADMIN_PASSWORD = "changeme123";
+const ADMIN_SESSION_KEY = "ivanne-lyca-admin-authed";
+
+function isAdminAuthed() {
+  try {
+    return sessionStorage.getItem(ADMIN_SESSION_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+function setAdminAuthed(value) {
+  try {
+    if (value) sessionStorage.setItem(ADMIN_SESSION_KEY, "true");
+    else sessionStorage.removeItem(ADMIN_SESSION_KEY);
+  } catch {
+    /* ignore */
+  }
 }
 
 function Nav({ active, onNavigate, showRsvp }) {
@@ -333,7 +366,7 @@ function Gallery() {
 
 function GuestCard({ guest, onDelete }) {
   const [copied, setCopied] = useState(false);
-  const link = buildGuestLink({ label: guest.label, names: guest.names, maxPax: guest.maxPax });
+  const link = buildGuestLink(guest);
 
   function handleCopy() {
     navigator.clipboard?.writeText(link).then(() => {
@@ -373,6 +406,63 @@ function GuestCard({ guest, onDelete }) {
           </a>
         </div>
       </div>
+    </div>
+  );
+}
+
+function AdminGate({ children }) {
+  const [authed, setAuthed] = useState(isAdminAuthed());
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState(false);
+
+  function handleSubmit(e) {
+    e.preventDefault();
+    if (username === ADMIN_USERNAME && password === ADMIN_PASSWORD) {
+      setAdminAuthed(true);
+      setAuthed(true);
+      setError(false);
+    } else {
+      setError(true);
+    }
+  }
+
+  if (authed) return children;
+
+  return (
+    <div className="font-body min-h-screen flex items-center justify-center px-6">
+      <form onSubmit={handleSubmit} className="w-full max-w-sm bg-[#F1EFE9] rounded-xl p-8 flex flex-col gap-4">
+        <p className="font-mono text-xs tracking-[0.3em] uppercase text-[#7C8B6F]">Couple only</p>
+        <h1 className="font-display text-2xl text-[#232420] font-light mb-2">Sign in to manage guests</h1>
+
+        <div>
+          <label className="text-xs font-mono tracking-widest uppercase text-[#232420]/50">Username</label>
+          <input
+            autoFocus
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            className="mt-2 w-full bg-white border border-[#E2DFD6] rounded-lg px-4 py-3 text-[#232420] outline-none focus:border-[#7C8B6F] transition-colors"
+          />
+        </div>
+        <div>
+          <label className="text-xs font-mono tracking-widest uppercase text-[#232420]/50">Password</label>
+          <input
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            className="mt-2 w-full bg-white border border-[#E2DFD6] rounded-lg px-4 py-3 text-[#232420] outline-none focus:border-[#7C8B6F] transition-colors"
+          />
+        </div>
+
+        {error && <p className="text-xs text-[#B23A3A]">Incorrect username or password.</p>}
+
+        <button
+          type="submit"
+          className="mt-2 bg-[#232420] text-white rounded-full py-3 text-sm tracking-wide hover:bg-[#7C8B6F] transition-colors"
+        >
+          Sign in
+        </button>
+      </form>
     </div>
   );
 }
@@ -483,11 +573,21 @@ function AdminPage() {
     window.location.search = "preview=1";
   }
 
+  function handleSignOut() {
+    setAdminAuthed(false);
+    window.location.reload();
+  }
+
   return (
     <div className="font-body max-w-3xl mx-auto px-6 py-16">
-      <button onClick={goToSite} className="flex items-center gap-2 text-sm text-[#232420]/60 hover:text-[#232420] mb-8">
-        <ArrowLeft size={16} /> Back to wedding site
-      </button>
+      <div className="flex items-center justify-between mb-8">
+        <button onClick={goToSite} className="flex items-center gap-2 text-sm text-[#232420]/60 hover:text-[#232420]">
+          <ArrowLeft size={16} /> Back to wedding site
+        </button>
+        <button onClick={handleSignOut} className="text-sm text-[#232420]/40 hover:text-[#232420]/70">
+          Sign out
+        </button>
+      </div>
 
       <p className="font-mono text-xs tracking-[0.3em] uppercase text-[#7C8B6F] mb-3">Couple only</p>
       <h1 className="font-display text-4xl text-[#232420] font-light mb-2">Guest list &amp; invites</h1>
@@ -637,6 +737,31 @@ function RSVP() {
   const [checkedNames, setCheckedNames] = useState(
     initialInvite ? initialInvite.names.slice(0, initialInvite.maxPax) : []
   );
+  const [checkingExisting, setCheckingExisting] = useState(Boolean(initialInvite && initialInvite.id));
+  const [existingResponse, setExistingResponse] = useState(null);
+
+  useEffect(() => {
+    if (!initialInvite || !initialInvite.id) return;
+    fetchExistingResponse(initialInvite.id)
+      .then((res) => {
+        if (res && res.label) {
+          setExistingResponse(res);
+          setSubmitted(true);
+          setAttending(res.attending || "yes");
+          setMessage(res.message || "");
+          setCheckedNames(
+            res.attendingNames
+              ? String(res.attendingNames).split(",").map((s) => s.trim()).filter(Boolean)
+              : []
+          );
+        }
+      })
+      .catch(() => {
+        /* if this fails, just fall back to letting them fill out the form */
+      })
+      .finally(() => setCheckingExisting(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   if (!invite && !isPreview) return null;
 
@@ -656,6 +781,7 @@ function RSVP() {
     setSaveFailed(false);
     try {
       await submitRsvpRemote({
+        id: invite ? invite.id : undefined,
         label: invite ? invite.label : name,
         attendingNames: confirmedNames,
         attending,
@@ -683,7 +809,11 @@ function RSVP() {
         )}
         {!invite && <div className="mb-2" />}
 
-        {submitted ? (
+        {checkingExisting ? (
+          <div className="bg-white rounded-xl p-8 text-center border border-[#E2DFD6] text-sm text-[#232420]/50">
+            Checking your invite…
+          </div>
+        ) : submitted ? (
           <div className="bg-white rounded-xl p-8 text-center border border-[#E2DFD6]">
             <Check size={28} className="mx-auto text-[#7C8B6F] mb-3" />
             <p className="font-display text-xl text-[#232420] mb-1">
@@ -695,6 +825,11 @@ function RSVP() {
             {saveFailed && (
               <p className="text-xs text-[#B08D57] mt-3">
                 Heads up — we couldn't reach the guest book to save this automatically. Please let the couple know directly just in case.
+              </p>
+            )}
+            {existingResponse && (
+              <p className="text-xs text-[#232420]/40 mt-3">
+                This response is already recorded and locked in. Contact the couple directly if you need to change it.
               </p>
             )}
           </div>
@@ -871,7 +1006,9 @@ export default function WeddingWebsite() {
     return (
       <div className="bg-[#FAFAF8] min-h-screen">
         <style>{FONT_STYLES}</style>
-        <AdminPage />
+        <AdminGate>
+          <AdminPage />
+        </AdminGate>
       </div>
     );
   }
