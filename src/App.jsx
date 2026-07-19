@@ -47,7 +47,7 @@ const FAQS = [
 // the guest list and RSVP replies live in a Google Sheet instead of the
 // browser. See SETUP.md / the Apps Script code for how to set this up.
 // Leave blank to keep using local browser storage only.
-const GOOGLE_SCRIPT_URL = ""; // e.g. "https://script.google.com/macros/s/AKfycb.../exec"
+const GOOGLE_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzJddWZwgVlDTLzEwOau4yxH5HMD_Y6QIVvK40WupzLojcnI-rAtQdjATxbNeiiHE0/exec"; // e.g. "https://script.google.com/macros/s/AKfycb.../exec"
 
 const sheetsConnected = () => Boolean(GOOGLE_SCRIPT_URL);
 
