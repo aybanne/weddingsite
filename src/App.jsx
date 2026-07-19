@@ -1,7 +1,7 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
   Heart, ChevronDown, Check, Menu, X, MapPin, Clock, Camera,
-  Home, Gem, PartyPopper, Users, Wine, UtensilsCrossed,
+  Home, Gem, PartyPopper, Users, Wine, UtensilsCrossed, Sparkles,
   Shirt, Baby, Car, UserPlus, Plus, Trash2, Copy, QrCode, ArrowLeft, Link as LinkIcon, Download, Lock, Unlock, Pencil,
 } from "lucide-react";
 
@@ -20,9 +20,9 @@ const NAV_LINKS = [
 ];
 
 const STORY = [
-  { year: "2019", title: "First met", copy: "A mutual friend's birthday dinner, a bad parking job, and a much better conversation than either of us expected.", icon: Heart },
-  { year: "2021", title: "Moved in together", copy: "One apartment, two bikes, and an ongoing disagreement about where the couch should go.", icon: Home },
-  { year: "2023", title: "The proposal", copy: "On the same trail we hiked on our third date, in worse weather, with a much better outcome.", icon: Gem },
+  { year: "2022", title: "First met", copy: "Set up by a mutual friend over samgyup in Poblacion, Makati — grilled meat, a few too many soju shots, and a conversation that didn't want to end.", icon: Heart },
+  { year: "2022", title: "Became a couple", copy: "On a movie date, Ivanne kept nudging, \"so are we a couple now?\" — again, and again, and again — until Lyca finally laughed and said yes. But a dark theater was no anniversary story, so she picked a cuter date for it to officially start instead.", icon: Sparkles },
+  { year: "2026", title: "The proposal", copy: "A quiet steakhouse, candlelight, and mid-bite over dinner — he suddenly went down on one knee, hands shaking more than his voice, ring box already halfway out of his pocket before she even noticed.", icon: Gem },
   { year: "2027", title: "The wedding", copy: "Everyone we love, in one room, for one very long toast-filled evening.", icon: PartyPopper },
 ];
 
@@ -32,6 +32,9 @@ const SCHEDULE = [
   { time: "3:30 PM", label: "Cocktail hour", detail: "Hillbarn Tagaytay — welcome drinks and photos", icon: Wine },
   { time: "5:00 PM", label: "Reception", detail: "Hillbarn Tagaytay — dinner, toasts, and dancing", icon: UtensilsCrossed },
 ];
+
+const CHURCH_MAP_LINK = "https://maps.app.goo.gl/g7yYmwFJqm2NMKCt5";
+const RECEPTION_MAP_LINK = "https://maps.app.goo.gl/5FUbeAaNQ675wGnc8";
 
 const GALLERY_COLORS = ["#7C8B6F", "#B08D57", "#232420", "#A9B79C", "#D9C6A5", "#4A5240"];
 
@@ -47,7 +50,7 @@ const FAQS = [
 // the guest list and RSVP replies live in a Google Sheet instead of the
 // browser. See SETUP.md / the Apps Script code for how to set this up.
 // Leave blank to keep using local browser storage only.
-const GOOGLE_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzJddWZwgVlDTLzEwOau4yxH5HMD_Y6QIVvK40WupzLojcnI-rAtQdjATxbNeiiHE0/exec"; // e.g. "https://script.google.com/macros/s/AKfycb.../exec"
+const GOOGLE_SCRIPT_URL = ""; // e.g. "https://script.google.com/macros/s/AKfycb.../exec"
 
 const sheetsConnected = () => Boolean(GOOGLE_SCRIPT_URL);
 
@@ -203,8 +206,8 @@ function qrCodeUrl(link) {
 // security (it's client-side, visible in the bundle if someone inspects the
 // source) — it just keeps casual visitors from stumbling into the admin
 // page. Change these before sharing your site.
-const ADMIN_USERNAME = "ivannelyca";
-const ADMIN_PASSWORD = "May152027!";
+const ADMIN_USERNAME = "ivanne";
+const ADMIN_PASSWORD = "changeme123";
 const ADMIN_SESSION_KEY = "ivanne-lyca-admin-authed";
 
 function isAdminAuthed() {
@@ -339,6 +342,26 @@ function TicketRow({ time, label, detail, icon: Icon, isLast }) {
   );
 }
 
+function MapQr({ label, link }) {
+  return (
+    <a
+      href={link}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="flex flex-col items-center gap-2 flex-1"
+    >
+      <img
+        src={qrCodeUrl(link)}
+        alt={`Map to ${label}`}
+        className="w-24 h-24 rounded-lg border border-[#D9BE84] bg-white p-1"
+      />
+      <span className="font-mono text-[10px] tracking-widest text-[#B08D57] flex items-center gap-1">
+        <MapPin size={10} /> {label.toUpperCase()}
+      </span>
+    </a>
+  );
+}
+
 function Schedule() {
   return (
     <section id="schedule" className="font-body bg-gradient-to-b from-[#FBF6EA] to-[#F3E6C4] py-24">
@@ -362,7 +385,12 @@ function Schedule() {
             <MapPin size={14} />
             <p className="text-xs">Ceremony: San Antonio de Padua, Silang, Cavite · Reception: Hillbarn Tagaytay</p>
           </div>
+          <div className="px-8 pb-6 pt-2 flex items-center gap-6 border-t border-dashed border-[#D9BE84]">
+            <MapQr label="Church" link={CHURCH_MAP_LINK} />
+            <MapQr label="Reception" link={RECEPTION_MAP_LINK} />
+          </div>
         </div>
+        <p className="text-xs text-[#232420]/40 mt-4 font-mono text-center">Scan for directions, or tap to open in Google Maps</p>
       </div>
     </section>
   );
@@ -397,10 +425,19 @@ function GuestCard({ guest, onDelete, onUpdate }) {
   const [editNames, setEditNames] = useState(guest.names.length ? [...guest.names] : [""]);
   const [editMaxPax, setEditMaxPax] = useState(guest.maxPax);
   const [savingEdit, setSavingEdit] = useState(false);
+  const editNameRefs = useRef([]);
+  const [focusLastEditName, setFocusLastEditName] = useState(false);
 
   const link = buildGuestLink(guest);
   const qrUrl = qrCodeUrl(link);
   const fileName = `${guest.label.trim().replace(/[^a-z0-9]+/gi, "-").toLowerCase() || "guest"}-qr.png`;
+
+  useEffect(() => {
+    if (focusLastEditName) {
+      editNameRefs.current[editNames.length - 1]?.focus();
+      setFocusLastEditName(false);
+    }
+  }, [editNames, focusLastEditName]);
 
   function handleCopy() {
     navigator.clipboard?.writeText(link).then(() => {
@@ -444,10 +481,18 @@ function GuestCard({ guest, onDelete, onUpdate }) {
 
   function addEditNameField() {
     setEditNames((prev) => [...prev, ""]);
+    setFocusLastEditName(true);
   }
 
   function removeEditNameField(idx) {
     setEditNames((prev) => prev.filter((_, i) => i !== idx));
+  }
+
+  function handleEditNameKeyDown(e, idx) {
+    if (e.key === "Tab" && !e.shiftKey && idx === editNames.length - 1) {
+      e.preventDefault();
+      addEditNameField();
+    }
   }
 
   async function handleSaveEdit() {
@@ -485,8 +530,10 @@ function GuestCard({ guest, onDelete, onUpdate }) {
             {editNames.map((n, i) => (
               <div key={i} className="flex items-center gap-2">
                 <input
+                  ref={(el) => (editNameRefs.current[i] = el)}
                   value={n}
                   onChange={(e) => updateEditName(i, e.target.value)}
+                  onKeyDown={(e) => handleEditNameKeyDown(e, i)}
                   placeholder={`Guest ${i + 1} full name`}
                   className="flex-1 bg-white border border-[#E2DFD6] rounded-lg px-4 py-2 text-[#232420] outline-none focus:border-[#7C8B6F] transition-colors"
                 />
@@ -694,6 +741,8 @@ function AdminPage() {
   const [names, setNames] = useState([""]);
   const [maxPax, setMaxPax] = useState(1);
   const [maxPaxTouched, setMaxPaxTouched] = useState(false);
+  const nameInputRefs = useRef([]);
+  const [focusLastName, setFocusLastName] = useState(false);
   const [saving, setSaving] = useState(false);
   const [responses, setResponses] = useState([]);
   const [responsesLoaded, setResponsesLoaded] = useState(false);
@@ -734,6 +783,13 @@ function AdminPage() {
       });
   }
 
+  useEffect(() => {
+    if (focusLastName) {
+      nameInputRefs.current[names.length - 1]?.focus();
+      setFocusLastName(false);
+    }
+  }, [names, focusLastName]);
+
   function updateName(idx, value) {
     setNames((prev) => {
       const next = prev.map((n, i) => (i === idx ? value : n));
@@ -748,6 +804,14 @@ function AdminPage() {
       if (!maxPaxTouched) setMaxPax(next.filter((n) => n.trim()).length || 1);
       return next;
     });
+    setFocusLastName(true);
+  }
+
+  function handleNameKeyDown(e, idx) {
+    if (e.key === "Tab" && !e.shiftKey && idx === names.length - 1) {
+      e.preventDefault();
+      addNameField();
+    }
   }
 
   function removeNameField(idx) {
@@ -886,8 +950,10 @@ function AdminPage() {
             {names.map((n, i) => (
               <div key={i} className="flex items-center gap-2">
                 <input
+                  ref={(el) => (nameInputRefs.current[i] = el)}
                   value={n}
                   onChange={(e) => updateName(i, e.target.value)}
+                  onKeyDown={(e) => handleNameKeyDown(e, i)}
                   placeholder={`Guest ${i + 1} full name`}
                   className="flex-1 bg-white border border-[#E2DFD6] rounded-lg px-4 py-2.5 text-[#232420] outline-none focus:border-[#7C8B6F] transition-colors"
                 />
@@ -906,6 +972,7 @@ function AdminPage() {
           >
             <Plus size={16} /> Add another name to this invite
           </button>
+          <p className="text-[11px] text-[#232420]/35 mt-1">Tip: press Tab on the last name field to add another.</p>
         </div>
 
         <div>
