@@ -33,6 +33,9 @@ const SCHEDULE = [
   { time: "5:00 PM", label: "Reception", detail: "Hillbarn Tagaytay — dinner, toasts, and dancing", icon: UtensilsCrossed },
 ];
 
+// Ceremony start, used for the countdown. Philippines time (UTC+8).
+const WEDDING_DATE = new Date("2027-05-15T13:00:00+08:00");
+
 const CHURCH_MAP_LINK = "https://maps.app.goo.gl/g7yYmwFJqm2NMKCt5";
 const RECEPTION_MAP_LINK = "https://maps.app.goo.gl/5FUbeAaNQ675wGnc8";
 
@@ -278,6 +281,50 @@ function Nav({ active, onNavigate, showRsvp }) {
   );
 }
 
+function getTimeLeft() {
+  const diff = WEDDING_DATE.getTime() - Date.now();
+  if (diff <= 0) return null;
+  return {
+    days: Math.floor(diff / (1000 * 60 * 60 * 24)),
+    hours: Math.floor((diff / (1000 * 60 * 60)) % 24),
+    minutes: Math.floor((diff / (1000 * 60)) % 60),
+    seconds: Math.floor((diff / 1000) % 60),
+  };
+}
+
+function Countdown() {
+  const [timeLeft, setTimeLeft] = useState(getTimeLeft);
+
+  useEffect(() => {
+    const id = setInterval(() => setTimeLeft(getTimeLeft()), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  if (!timeLeft) {
+    return <p className="font-display text-2xl text-[#7C8B6F] mt-10">We're married! 🎉</p>;
+  }
+
+  const units = [
+    { label: "Days", value: timeLeft.days },
+    { label: "Hours", value: timeLeft.hours },
+    { label: "Minutes", value: timeLeft.minutes },
+    { label: "Seconds", value: timeLeft.seconds },
+  ];
+
+  return (
+    <div className="flex items-center justify-center gap-4 md:gap-8 mt-10">
+      {units.map((u, i) => (
+        <div key={i} className="flex flex-col items-center min-w-[3.5rem]">
+          <span className="font-mono text-3xl md:text-5xl text-[#232420] tabular-nums">
+            {String(u.value).padStart(2, "0")}
+          </span>
+          <span className="font-mono text-[10px] tracking-widest uppercase text-[#7C8B6F] mt-1">{u.label}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function Hero({ onNavigate, showRsvp }) {
   return (
     <section id="hero" className="font-body relative overflow-hidden">
@@ -292,6 +339,7 @@ function Hero({ onNavigate, showRsvp }) {
           <span className="h-px w-10 bg-[#232420]/30" />
         </div>
         <p className="font-mono text-sm tracking-widest text-[#232420]/70">SATURDAY · MAY 15, 2027 · HILLBARN TAGAYTAY</p>
+        <Countdown />
         {showRsvp && (
           <button
             onClick={() => onNavigate("rsvp")}
@@ -462,7 +510,7 @@ function Gallery() {
             ))
           : GALLERY_COLORS.map((c, i) => <GalleryImage key={i} index={i} color={c} />)}
       </div>
-         </section>
+    </section>
   );
 }
 
