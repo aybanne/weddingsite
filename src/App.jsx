@@ -42,10 +42,21 @@ const RECEPTION_MAP_LINK = "https://maps.app.goo.gl/5FUbeAaNQ675wGnc8";
 
 const GALLERY_COLORS = ["#7C8B6F", "#B08D57", "#232420", "#A9B79C", "#D9C6A5", "#4A5240"];
 
+// Guest outfit colors, matched to the swatches in the outfit guide.
+const DRESS_PALETTE = [
+  { name: "Champagne", hex: "#F3ECE2" },
+  { name: "Blush nude", hex: "#F4D2BF" },
+  { name: "Beige", hex: "#E5C9AB" },
+  { name: "Khaki", hex: "#C9A06F" },
+  { name: "Sand", hex: "#D8B79B" },
+  { name: "Taupe", hex: "#A98A77" },
+  { name: "Mocha", hex: "#6B4630" },
+];
+
 const FAQS = [
-  { q: "What should I wear?", a: "Cocktail attire. The ceremony and reception are both outdoors on grass, so we'd gently steer you away from stilettos.", icon: Shirt },
+  { q: "What should I wear?", a: "Please dress in our color palette: champagne, blush nude, beige, khaki, sand, taupe or mocha. Dresses, t-shirts, polo shirts, blouses, jeans and pants are all welcome, so feel free to mix and match whatever you're comfortable in. The colors are the only thing we ask you to follow. We kindly ask that you avoid white tops or all-white outfits, as white is reserved for the bride.", icon: Shirt, palette: DRESS_PALETTE },
   { q: "Are kids welcome?", a: "We love your little ones, but we're keeping the evening adults-only so everyone (including you) can relax.", icon: Baby },
-  { q: "Is there parking?", a: "Yes, free on-site parking is available, and we'll also arrange a shuttle from the nearby hotel block.", icon: Car },
+  { q: "Is there parking?", a: "Yes, free on-site parking is available on a first-come, first-served basis.", icon: Car },
   { q: "Can I bring a plus one?", a: "If your invitation lists a plus one by name, you're all set. Otherwise, we've had to keep the guest list tight — thanks for understanding.", icon: UserPlus },
 ];
 
@@ -2186,7 +2197,7 @@ function RSVP() {
   );
 }
 
-function FAQItem({ q, a, icon: Icon, isOpen, onToggle }) {
+function FAQItem({ q, a, icon: Icon, palette, isOpen, onToggle }) {
   return (
     <div className="border-b border-[#E2DFD6]">
       <button onClick={onToggle} className="w-full flex items-center justify-between py-5 text-left gap-4">
@@ -2196,7 +2207,26 @@ function FAQItem({ q, a, icon: Icon, isOpen, onToggle }) {
         </span>
         <ChevronDown size={18} className={`text-[#7C8B6F] transition-transform shrink-0 ${isOpen ? "rotate-180" : ""}`} />
       </button>
-      {isOpen && <p className="text-sm text-[#232420]/65 leading-relaxed pb-5 pl-7 pr-8">{a}</p>}
+      {isOpen && (
+        <div className="pb-5 pl-7 pr-8">
+          <p className="text-sm text-[#232420]/65 leading-relaxed">{a}</p>
+          {palette && (
+            <ul className="mt-5 flex flex-wrap gap-x-4 gap-y-3" aria-label="Color palette">
+              {palette.map((c) => (
+                <li key={c.name} className="flex flex-col items-center gap-1.5 w-14">
+                  <span
+                    className="w-10 h-10 rounded-full border border-[#232420]/10 shadow-sm"
+                    style={{ backgroundColor: c.hex }}
+                  />
+                  <span className="text-[10px] font-mono tracking-wider uppercase text-[#232420]/55 text-center leading-tight">
+                    {c.name}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
     </div>
   );
 }
