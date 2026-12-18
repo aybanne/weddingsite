@@ -19,12 +19,18 @@
  *      the site checks this tab live. Leave it out entirely and the site
  *      just uses the local placeholders/public/gallery folder instead.
  *
- *    "GuestList" — header row: name | type | table | invitation
+ *    "GuestList" — header row: name | type | table | invitation | seat
  *      One person per row, for the admin's Guest management page. Run
  *      setupGuestList() once from the editor to create it with a dropdown on
  *      the type column. "invitation" is optional: the invitation label from
  *      the Guests tab, used to look up that person's RSVP status. Columns are
- *      found by header, so you can reorder them or add your own.
+ *      found by header, so you can reorder them or add your own. "seat" is
+ *      added automatically the first time someone is given a seat.
+ *
+ *    "Tables" — header row: table | name | seats
+ *      One row per reception table, managed from the admin's Tables page
+ *      (created automatically on first save). "table" is its number,
+ *      "name" an optional label (e.g. "Family"), "seats" how many chairs.
  *
  * 2. In the Sheet: Extensions > Apps Script. Delete the default code and
  *    paste in this entire file. Save.
@@ -73,6 +79,9 @@ function doGet(e) {
   if (action === "guestList") {
     return respond({ guests: readGuestList() });
   }
+  if (action === "tables") {
+    return respond({ tables: readTables() });
+  }
   return respond({ error: "Unknown action" });
 }
 
@@ -115,6 +124,9 @@ function doPost(e) {
   }
   if (data.action === "deleteGuestListRow") {
     return respond(deleteGuestListRow(data));
+  }
+  if (data.action === "saveTables") {
+    return respond(saveTables(data));
   }
   return respond({ ok: false, error: "Unknown action" });
 }
@@ -273,7 +285,7 @@ function testReadGuestList() {
 // --- GuestList tab (admin Guest management) --------------------------------
 
 const GUEST_LIST_SHEET = "GuestList";
-const GUEST_LIST_HEADERS = ["name", "type", "table", "invitation"];
+const GUEST_LIST_HEADERS = ["name", "type", "table", "invitation", "seat"];
 const GUEST_TYPES = [
   "Bride",
   "Groom",
@@ -299,6 +311,7 @@ function setupGuestList() {
     sheet.getRange(1, 1, 1, GUEST_LIST_HEADERS.length).setFontWeight("bold");
   }
   const cols = guestListColumns_(sheet);
+  ensureGuestListColumn_(sheet, cols, "seat");
   if (cols.type) {
     const rule = SpreadsheetApp.newDataValidation()
       .requireValueInList(GUEST_TYPES, true)
@@ -310,6 +323,17 @@ function setupGuestList() {
     // Plain text, so "TBD" and "5" are stored as typed.
     sheet.getRange(2, cols.table, sheet.getMaxRows() - 1, 1).setNumberFormat("@");
   }
+  if (cols.seat) sheet.getRange(2, cols.seat, sheet.getMaxRows() - 1, 1).setNumberFormat("@");
+}
+
+// Adds a missing column header (e.g. "seat" on an older GuestList tab) at the
+// end of row 1 and records its position in cols.
+function ensureGuestListColumn_(sheet, cols, field) {
+  if (cols[field]) return cols[field];
+  const col = Math.max(sheet.getLastColumn(), 1) + 1;
+  sheet.getRange(1, col).setValue(field).setFontWeight("bold");
+  cols[field] = col;
+  return col;
 }
 
 // Header name -> 1-based column number, case-insensitive.
@@ -341,6 +365,7 @@ function readGuestList() {
       type: cell(row, cols.type),
       table: cell(row, cols.table),
       invitation: cell(row, cols.invitation),
+      seat: cell(row, cols.seat),
     });
   });
   return guests;
@@ -393,8 +418,13 @@ function updateGuestListRow(data) {
       if (taken) return { ok: false, error: "Name already used" };
       sheet.getRange(row, cols.name).setValue(newName);
     }
-    ["type", "table", "invitation"].forEach((field) => {
-      if (cols[field] && data[field] !== undefined) sheet.getRange(row, cols[field]).setValue(data[field]);
+    if (data.seat !== undefined) ensureGuestListColumn_(sheet, cols, "seat");
+    ["type", "table", "invitation", "seat"].forEach((field) => {
+      if (cols[field] && data[field] !== undefined) {
+        const cell = sheet.getRange(row, cols[field]);
+        if (field === "table" || field === "seat") cell.setNumberFormat("@");
+        cell.setValue(data[field]);
+      }
     });
     return { ok: true, row: row, renamed: data.newName !== undefined };
   });
@@ -428,4 +458,44 @@ function deleteGuestListRow(data) {
     sheet.deleteRow(row);
     return { ok: true };
   });
+}
+
+// --- Tables tab (admin Tables page) -----------------------------------------
+
+const TABLES_SHEET = "Tables";
+const TABLES_HEADERS = ["table", "name", "seats"];
+
+function readTables() {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(TABLES_SHEET);
+  if (!sheet || sheet.getLastRow() < 2) return [];
+  return sheet
+    .getRange(2, 1, sheet.getLastRow() - 1, 3)
+    .getValues()
+    .filter((r) => String(r[0]).trim() !== "")
+    .map((r) => ({ table: String(r[0]).trim(), name: String(r[1]).trim(), seats: Number(r[2]) || 0 }));
+}
+
+// Replaces the whole table list: data.tables = [{ table, name, seats }, ...].
+function saveTables(data) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    let sheet = ss.getSheetByName(TABLES_SHEET);
+    if (!sheet) {
+      sheet = ss.insertSheet(TABLES_SHEET);
+      sheet.appendRow(TABLES_HEADERS);
+      sheet.setFrozenRows(1);
+      sheet.getRange(1, 1, 1, 3).setFontWeight("bold");
+    }
+    if (sheet.getLastRow() > 1) sheet.getRange(2, 1, sheet.getLastRow() - 1, 3).clearContent();
+    const rows = (data.tables || []).map((t) => [String(t.table), String(t.name || ""), Number(t.seats) || 0]);
+    if (rows.length) {
+      sheet.getRange(2, 1, rows.length, 1).setNumberFormat("@");
+      sheet.getRange(2, 1, rows.length, 3).setValues(rows);
+    }
+    return { ok: true, saved: rows.length };
+  } finally {
+    lock.releaseLock();
+  }
 }

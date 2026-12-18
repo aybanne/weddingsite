@@ -3,7 +3,7 @@ import {
   Heart, ChevronDown, Check, Menu, X, MapPin, Clock, Camera,
   Home, Gem, PartyPopper, Users, Wine, UtensilsCrossed, Sparkles,
   Shirt, Baby, Car, UserPlus, Plus, Trash2, Copy, QrCode, ArrowLeft, Link as LinkIcon, Download, Lock, Unlock, Pencil,
-  LayoutDashboard, Mail, ArrowRight, RefreshCw,
+  LayoutDashboard, Mail, ArrowRight, RefreshCw, Search, Armchair,
 } from "lucide-react";
 
 const FONT_STYLES = `
@@ -42,19 +42,9 @@ const RECEPTION_MAP_LINK = "https://maps.app.goo.gl/5FUbeAaNQ675wGnc8";
 
 const GALLERY_COLORS = ["#7C8B6F", "#B08D57", "#232420", "#A9B79C", "#D9C6A5", "#4A5240"];
 
-// Guest outfit colors, matched to the swatches in the outfit guide.
-const DRESS_PALETTE = [
-  { name: "Champagne", hex: "#F3ECE2" },
-  { name: "Blush nude", hex: "#F4D2BF" },
-  { name: "Beige", hex: "#E5C9AB" },
-  { name: "Khaki", hex: "#C9A06F" },
-  { name: "Sand", hex: "#D8B79B" },
-  { name: "Taupe", hex: "#A98A77" },
-  { name: "Mocha", hex: "#6B4630" },
-];
-
 const FAQS = [
-  { q: "What should I wear?", a: "Please dress in our color palette: champagne, blush nude, beige, khaki, sand, taupe or mocha. Dresses, t-shirts, polo shirts, blouses, jeans and pants are all welcome, so feel free to mix and match whatever you're comfortable in. The colors are the only thing we ask you to follow. We kindly ask that you avoid white tops or all-white outfits, as white is reserved for the bride.", icon: Shirt, palette: DRESS_PALETTE },
+  { q: "What should I wear?", a: "Please dress in our color palette: champagne, blush nude, beige, khaki, sand, taupe or mocha. Dresses, t-shirts, polo shirts, blouses, jeans and pants are all welcome, so feel free to mix and match whatever you're comfortable in. The colors are the only thing we ask you to follow. We kindly ask that you avoid white tops or all-white outfits, as white is reserved for the bride.", icon: Shirt,
+    image: { src: "/outfit-guide.jpg", alt: "Guests outfit guide: color palette of champagne, blush nude, beige, khaki, sand, taupe and mocha, with outfit ideas for women and men. Kindly avoid white tops or white outfits." } },
   { q: "Are kids welcome?", a: "We love your little ones, but we're keeping the evening adults-only so everyone (including you) can relax.", icon: Baby },
   { q: "Is there parking?", a: "Yes, free on-site parking is available on a first-come, first-served basis.", icon: Car },
   { q: "Can I bring a plus one?", a: "If your invitation lists a plus one by name, you're all set. Otherwise, we've had to keep the guest list tight — thanks for understanding.", icon: UserPlus },
@@ -210,6 +200,17 @@ const updateGuestListRow = ({ row, name }, patch) =>
 const addGuestListRows = (guests) => guestListPost({ action: "addGuestListRows", guests });
 
 const deleteGuestListRow = ({ row, name }) => guestListPost({ action: "deleteGuestListRow", row, name });
+
+// --- Tables ("Tables" tab: table | name | seats) ---------------------------
+// Returns { ready: false } until the Apps Script with the tables actions is deployed.
+async function loadTables() {
+  if (!sheetsConnected()) return { ready: false, tables: [] };
+  const data = await sheetGet({ action: "tables" });
+  if (data && Array.isArray(data.tables)) return { ready: true, tables: data.tables };
+  return { ready: false, tables: [] };
+}
+
+const saveTablesRemote = (tables) => guestListPost({ action: "saveTables", tables });
 
 async function loadGalleryPhotos() {
   if (!sheetsConnected()) return [];
@@ -552,7 +553,110 @@ function Gallery() {
   );
 }
 
-function GuestCard({ guest, onDelete, onUpdate }) {
+// Searchable dropdown of people in the GuestList tab, for filling an
+// invitation's names. Picking calls onPick(guest); names already on the
+// invitation are left out.
+function GuestPicker({ guestList, exclude, onPick, placeholder = "Optional: search the guest list to add someone", autoFocus = false }) {
+  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState(false);
+  const taken = new Set(exclude.map(normalizeName));
+  const q = normalizeName(query);
+  const matches = guestList
+    .filter((g) => !taken.has(normalizeName(g.name)))
+    .filter((g) => !q || normalizeName(g.name).includes(q) || normalizeName(g.type).includes(q))
+    .slice(0, 8);
+
+  function pick(g) {
+    onPick(g);
+    setQuery("");
+  }
+
+  return (
+    <div className="relative">
+      <div className="flex items-center gap-2 bg-white border border-[#E2DFD6] rounded-lg px-3 focus-within:border-[#7C8B6F] transition-colors">
+        <Search size={14} className="text-[#232420]/35 shrink-0" />
+        <input
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setOpen(true);
+          }}
+          autoFocus={autoFocus}
+          onFocus={() => setOpen(true)}
+          onBlur={() => setOpen(false)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              if (open && matches[0]) pick(matches[0]);
+            }
+            if (e.key === "Escape") setOpen(false);
+          }}
+          placeholder={placeholder}
+          aria-label="Search the guest list"
+          className="flex-1 py-2.5 text-sm text-[#232420] bg-transparent outline-none"
+        />
+      </div>
+      {open && (
+        <ul className="absolute z-30 left-0 right-0 mt-1 bg-white border border-[#E2DFD6] rounded-lg shadow-lg max-h-72 overflow-y-auto">
+          {matches.length === 0 && (
+            <li className="px-4 py-3 text-sm text-[#232420]/45">
+              {q ? "No one on the guest list matches." : "No one left to add."}
+            </li>
+          )}
+          {matches.map((g) => (
+            <li key={`${g.row}-${g.name}`}>
+              <button
+                type="button"
+                // mousedown so the pick happens before the input's blur closes the list
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  pick(g);
+                }}
+                className="w-full text-left px-4 py-2 hover:bg-[#F1EFE9] flex items-center justify-between gap-3"
+              >
+                <span className="text-sm text-[#232420]">{g.name}</span>
+                <span className="text-[11px] font-mono text-[#232420]/45 text-right">
+                  {g.type || "No type"}
+                  {g.invitation ? ` · on ${g.invitation}` : ""}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+// Keeps the GuestList tab's invitation column in step with an invitation.
+// before/after are { label, names } (or null when creating / deleting).
+// Guests named on the invitation get linked to it; guests who were on it
+// before but no longer are get unlinked. Returns how many updates failed.
+async function syncGuestListLinks(guestList, before, after) {
+  const afterNames = new Set(after ? after.names.map(normalizeName) : []);
+  const beforeNames = new Set(before ? before.names.map(normalizeName) : []);
+  const beforeLabel = before ? normalizeName(before.label) : null;
+  const updates = [];
+  for (const g of guestList) {
+    const name = normalizeName(g.name);
+    if (after && afterNames.has(name)) {
+      if (g.invitation !== after.label) updates.push([g, after.label]);
+    } else if (beforeNames.has(name) && normalizeName(g.invitation) === beforeLabel) {
+      updates.push([g, ""]);
+    }
+  }
+  let failed = 0;
+  for (const [g, invitation] of updates) {
+    try {
+      await updateGuestListRow(g, { invitation });
+    } catch {
+      failed++;
+    }
+  }
+  return failed;
+}
+
+function GuestCard({ guest, guestList = [], onDelete, onUpdate }) {
   const [copied, setCopied] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
@@ -661,6 +765,15 @@ function GuestCard({ guest, onDelete, onUpdate }) {
 
         <div>
           <label className="text-xs font-mono tracking-widest uppercase text-[#232420]/50">Family / household names</label>
+          {guestList.length > 0 && (
+            <div className="mt-2">
+              <GuestPicker
+                guestList={guestList}
+                exclude={editNames}
+                onPick={(g) => setEditNames((prev) => [...prev.filter((n) => n.trim()), g.name])}
+              />
+            </div>
+          )}
           <div className="mt-2 flex flex-col gap-2">
             {editNames.map((n, i) => (
               <div key={i} className="flex items-center gap-2">
@@ -881,11 +994,39 @@ function AdminPage() {
   const [saving, setSaving] = useState(false);
   const [responses, setResponses] = useState([]);
   const [responsesLoaded, setResponsesLoaded] = useState(false);
+  // People from the GuestList tab, for the "pick from guest list" search.
+  const [guestList, setGuestList] = useState([]);
 
   useEffect(() => {
     refreshGuests();
     if (sheetsConnected()) refreshResponses();
+    refreshGuestList();
   }, []);
+
+  function refreshGuestList() {
+    loadGuestListSheet()
+      .then((res) => setGuestList(res.guests))
+      .catch(() => setGuestList([]));
+  }
+
+  // Links/unlinks GuestList people after an invitation is saved; a failure
+  // here doesn't undo the invitation, it just says so.
+  async function linkGuestList(before, after) {
+    if (!guestList.length) return;
+    const failed = await syncGuestListLinks(guestList, before, after);
+    refreshGuestList();
+    if (failed) {
+      alert(`The invitation was saved, but ${failed} guest${failed === 1 ? "" : "s"} couldn't be linked to it in Guest management. You can set their invitation there.`);
+    }
+  }
+
+  function pickName(g) {
+    setNames((prev) => {
+      const next = [...prev.filter((n) => n.trim()), g.name];
+      if (!maxPaxTouched) setMaxPax(next.length);
+      return next;
+    });
+  }
 
   function refreshResponses() {
     setResponsesLoaded(false);
@@ -972,6 +1113,7 @@ function AdminPage() {
       if (sheetsConnected()) {
         await addGuestRemote(guest);
         refreshGuests();
+        await linkGuestList(null, guest);
       } else {
         const next = [...guests, guest];
         setGuests(next);
@@ -989,10 +1131,12 @@ function AdminPage() {
   }
 
   async function handleDelete(id) {
+    const before = guests.find((g) => g.id === id);
     try {
       if (sheetsConnected()) {
         await deleteGuestRemote(id);
         refreshGuests();
+        if (before) await linkGuestList(before, null);
       } else {
         const next = guests.filter((g) => g.id !== id);
         setGuests(next);
@@ -1004,10 +1148,12 @@ function AdminPage() {
   }
 
   async function handleUpdate(updatedGuest) {
+    const before = guests.find((g) => g.id === updatedGuest.id);
     try {
       if (sheetsConnected()) {
         await updateGuestRemote(updatedGuest);
         refreshGuests();
+        await linkGuestList(before || null, updatedGuest);
       } else {
         const next = guests.map((g) => (g.id === updatedGuest.id ? updatedGuest : g));
         setGuests(next);
@@ -1063,6 +1209,11 @@ function AdminPage() {
           <label className="text-xs font-mono tracking-widest uppercase text-[#232420]/50">
             Family / household names
           </label>
+          {guestList.length > 0 && (
+            <div className="mt-2">
+              <GuestPicker guestList={guestList} exclude={names} onPick={pickName} />
+            </div>
+          )}
           <div className="mt-2 flex flex-col gap-2">
             {names.map((n, i) => (
               <div key={i} className="flex items-center gap-2">
@@ -1140,7 +1291,7 @@ function AdminPage() {
 
       <div className="flex flex-col gap-4">
         {guests.map((g) => (
-          <GuestCard key={g.id} guest={g} onDelete={handleDelete} onUpdate={handleUpdate} />
+          <GuestCard key={g.id} guest={g} guestList={guestList} onDelete={handleDelete} onUpdate={handleUpdate} />
         ))}
       </div>
 
@@ -1181,6 +1332,7 @@ const ADMIN_VIEWS = [
   { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
   { id: "rsvp", label: "RSVP management", icon: Mail },
   { id: "guests", label: "Guest management", icon: Users },
+  { id: "tables", label: "Tables", icon: Armchair },
 ];
 
 function readAdminView() {
@@ -1290,6 +1442,12 @@ function AdminDashboard({ onOpen }) {
           title="Guest management"
           description="Every guest by name, with their type, table number and whether they're attending."
           onOpen={() => onOpen("guests")}
+        />
+        <ModuleCard
+          icon={Armchair}
+          title="Tables"
+          description="Set up the reception tables and choose who sits in each seat."
+          onOpen={() => onOpen("tables")}
         />
       </div>
     </div>
@@ -1685,6 +1843,9 @@ function GuestManagement() {
         normalizeName(r.table) === query)
   );
   const count = (status) => rows.filter((r) => r.status === status).length;
+  // Per-type totals for the type filter, and status totals for what's shown.
+  const typeCount = (type) => rows.filter((r) => r.type === type).length;
+  const visibleCount = (status) => visible.filter((r) => r.status === status).length;
 
   // Names on invitations that aren't in the GuestList tab yet.
   const listedNames = guests.map((g) => normalizeName(g.name));
@@ -1791,15 +1952,30 @@ function GuestManagement() {
               className={`${selectClass} flex-1 min-w-[12rem]`}
             />
             <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className={selectClass} aria-label="Filter by type">
-              <option value="all">All types</option>
-              {[...GUEST_TYPES, ...extraTypes].map((t) => <option key={t} value={t}>{t}</option>)}
-              <option value="">No type yet</option>
+              <option value="all">All types ({rows.length})</option>
+              {[...GUEST_TYPES, ...extraTypes].map((t) => (
+                <option key={t} value={t}>{t} ({typeCount(t)})</option>
+              ))}
+              <option value="">No type yet ({typeCount("")})</option>
             </select>
             <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={selectClass} aria-label="Filter by status">
               <option value="all">All statuses</option>
               {Object.entries(GUEST_STATUS).map(([id, s]) => <option key={id} value={id}>{s.label}</option>)}
             </select>
           </div>
+
+          {loaded && (
+            <p className="text-sm text-[#232420]/70 mb-3">
+              <span className="font-display text-xl text-[#232420] mr-1">{visible.length}</span>
+              {typeFilter === "all" ? "guests" : typeFilter === "" ? "guests with no type yet" : typeFilter}
+              {visible.length !== rows.length && <span className="text-[#232420]/40"> of {rows.length}</span>}
+              <span className="text-xs text-[#232420]/45 ml-2">
+                · {visibleCount("attending")} attending · {visibleCount("declined")} not attending ·{" "}
+                {visibleCount("pending")} pending
+                {visibleCount("unmatched") ? ` · ${visibleCount("unmatched")} no invite found` : ""}
+              </span>
+            </p>
+          )}
 
           <div className="bg-white border border-[#E2DFD6] rounded-xl overflow-x-auto">
             <table className="w-full text-sm">
@@ -1886,6 +2062,536 @@ function GuestManagement() {
   );
 }
 
+// --- Table management --------------------------------------------------------
+
+const initials = (name) =>
+  String(name || "")
+    .replace(/\(.*?\)|\+\d*/g, "")
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((w) => w[0] || "")
+    .join("")
+    .toUpperCase() || "?";
+
+// A round table drawn in SVG with its seats around it. Seat numbers start at
+// the top and go clockwise.
+function RoundTable({ table, seatMap, selectedSeat, placing, onSeatClick }) {
+  const n = Math.max(1, table.seats);
+  const size = 240;
+  const c = size / 2;
+  const ring = 92;
+  const seatR = Math.min(17, (Math.PI * ring) / n - 2);
+  return (
+    <svg viewBox={`0 0 ${size} ${size}`} className="w-full max-w-[260px] mx-auto select-none">
+      <circle cx={c} cy={c} r={56} fill="#FBF6EA" stroke="#D9BE84" strokeWidth="1.5" />
+      <text x={c} y={c - 4} textAnchor="middle" className="font-display" fontSize="22" fill="#232420">
+        {table.table}
+      </text>
+      <text x={c} y={c + 16} textAnchor="middle" fontSize="9" letterSpacing="1.5" fill="#232420" opacity="0.5">
+        {(table.name || "TABLE").toUpperCase().slice(0, 16)}
+      </text>
+      {Array.from({ length: n }, (_, i) => {
+        const seat = i + 1;
+        const angle = (i / n) * 2 * Math.PI - Math.PI / 2;
+        const x = c + ring * Math.cos(angle);
+        const y = c + ring * Math.sin(angle);
+        const guest = seatMap[seat];
+        const isSelected = selectedSeat === seat;
+        const highlight = placing && !guest;
+        return (
+          <g
+            key={seat}
+            role="button"
+            tabIndex={0}
+            aria-label={guest ? `Seat ${seat}: ${guest.name}` : `Seat ${seat}: empty`}
+            onClick={() => onSeatClick(seat)}
+            onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && onSeatClick(seat)}
+            className="cursor-pointer outline-none"
+          >
+            <title>{guest ? `Seat ${seat}: ${guest.name}` : `Seat ${seat} (empty)`}</title>
+            <circle
+              cx={x}
+              cy={y}
+              r={seatR}
+              fill={guest ? "#7C8B6F" : highlight ? "#EAF1E4" : "#FFFFFF"}
+              stroke={isSelected ? "#232420" : guest ? "#4A5240" : highlight ? "#7C8B6F" : "#D9BE84"}
+              strokeWidth={isSelected ? 2.5 : 1.5}
+              strokeDasharray={highlight ? "3 2" : undefined}
+            />
+            <text
+              x={x}
+              y={y + 3.5}
+              textAnchor="middle"
+              fontSize={guest ? Math.min(10, seatR * 0.7) : Math.min(10, seatR * 0.75)}
+              fontWeight={guest ? 600 : 400}
+              fill={guest ? "#FFFFFF" : "#B08D57"}
+              pointerEvents="none"
+            >
+              {guest ? initials(guest.name) : seat}
+            </text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+function TableCard({ table, seated, unplacedHere, candidates, placing, onAssign, onUnassign, onStartMove, onUpdateTable, onDeleteTable }) {
+  const [activeSeat, setActiveSeat] = useState(null);
+  const [name, setName] = useState(table.name);
+  const [seats, setSeats] = useState(String(table.seats));
+  useEffect(() => setName(table.name), [table.name]);
+  useEffect(() => setSeats(String(table.seats)), [table.seats]);
+
+  const seatMap = {};
+  for (const s of seated) seatMap[s.seat] = s.guest;
+  const filled = seated.length;
+  const occupant = activeSeat ? seatMap[activeSeat] : null;
+
+  function handleSeatClick(seat) {
+    if (placing && !seatMap[seat]) {
+      onAssign(placing, table.table, seat);
+      setActiveSeat(null);
+      return;
+    }
+    setActiveSeat(activeSeat === seat ? null : seat);
+  }
+
+  function commitSeats() {
+    const next = Math.max(1, Math.min(30, parseInt(seats, 10) || table.seats));
+    setSeats(String(next));
+    if (next !== table.seats) {
+      onUpdateTable(table, { seats: next }).then((ok) => !ok && setSeats(String(table.seats)));
+    }
+  }
+
+  const inputClass =
+    "bg-transparent border-b border-transparent hover:border-[#E2DFD6] focus:border-[#7C8B6F] outline-none text-[#232420]";
+
+  return (
+    <div className="bg-white border border-[#E2DFD6] rounded-xl p-4 flex flex-col">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="text-[11px] font-mono tracking-widest uppercase text-[#232420]/45">Table {table.table}</p>
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            onBlur={() => {
+              if (name.trim() === table.name) return;
+              onUpdateTable(table, { name: name.trim() }).then((ok) => !ok && setName(table.name));
+            }}
+            onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+            placeholder="Add a name"
+            aria-label={`Name for table ${table.table}`}
+            className={`${inputClass} font-display text-lg w-full placeholder:text-[#232420]/30`}
+          />
+        </div>
+        <button
+          onClick={() => onDeleteTable(table)}
+          className="text-[#232420]/25 hover:text-[#B23A3A] transition-colors shrink-0 mt-1"
+          aria-label={`Delete table ${table.table}`}
+        >
+          <Trash2 size={15} />
+        </button>
+      </div>
+
+      <div className="flex items-center gap-1.5 text-xs text-[#232420]/55 mt-1">
+        <span className={filled >= table.seats ? "text-[#4A5240] font-medium" : ""}>{filled}</span> /
+        <input
+          value={seats}
+          onChange={(e) => setSeats(e.target.value.replace(/\D/g, ""))}
+          onBlur={commitSeats}
+          onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+          aria-label={`Seats at table ${table.table}`}
+          className={`${inputClass} w-7 text-center text-xs`}
+        />
+        seats filled
+      </div>
+
+      <RoundTable table={table} seatMap={seatMap} selectedSeat={activeSeat} placing={placing} onSeatClick={handleSeatClick} />
+
+      {activeSeat && !placing && (
+        <div className="mt-2 bg-[#F1EFE9] rounded-lg p-3 text-sm">
+          <div className="flex items-center justify-between mb-2">
+            <p className="text-[11px] font-mono tracking-widest uppercase text-[#232420]/50">Seat {activeSeat}</p>
+            <button onClick={() => setActiveSeat(null)} className="text-[#232420]/40 hover:text-[#232420]" aria-label="Close">
+              <X size={14} />
+            </button>
+          </div>
+          {occupant ? (
+            <>
+              <p className="text-[#232420]">{occupant.name}</p>
+              <p className="text-xs text-[#232420]/45">{occupant.type || "No type"}</p>
+              <div className="flex gap-2 mt-3">
+                <button
+                  onClick={() => {
+                    onStartMove(occupant);
+                    setActiveSeat(null);
+                  }}
+                  className="text-xs px-3 py-1.5 rounded-full border border-[#232420]/20 text-[#232420]/70 hover:border-[#232420]/50"
+                >
+                  Move
+                </button>
+                <button
+                  onClick={() => {
+                    onUnassign(occupant);
+                    setActiveSeat(null);
+                  }}
+                  className="text-xs px-3 py-1.5 rounded-full border border-[#B23A3A]/30 text-[#B23A3A] hover:bg-[#B23A3A] hover:text-white transition-colors"
+                >
+                  Remove from seat
+                </button>
+              </div>
+            </>
+          ) : (
+            <GuestPicker
+              guestList={candidates}
+              exclude={[]}
+              autoFocus
+              placeholder="Search a guest to seat here"
+              onPick={(g) => {
+                onAssign(g, table.table, activeSeat);
+                setActiveSeat(null);
+              }}
+            />
+          )}
+        </div>
+      )}
+
+      {seated.length > 0 && (
+        <ol className="mt-3 text-xs text-[#232420]/65 grid grid-cols-1 gap-0.5">
+          {seated
+            .slice()
+            .sort((a, b) => a.seat - b.seat)
+            .map((s) => (
+              <li key={s.seat} className="flex gap-2">
+                <span className="font-mono text-[#B08D57] w-5 text-right shrink-0">{s.seat}</span>
+                <span className="truncate">{s.guest.name}</span>
+              </li>
+            ))}
+        </ol>
+      )}
+
+      {unplacedHere.length > 0 && (
+        <div className="mt-3 text-xs">
+          <p className="text-[#B08D57] mb-1">At this table, no seat yet:</p>
+          <div className="flex flex-wrap gap-1">
+            {unplacedHere.map((g) => (
+              <button
+                key={`${g.row}-${g.name}`}
+                onClick={() => onStartMove(g)}
+                className="px-2 py-0.5 rounded-full bg-[#F7EFDD] text-[#232420]/70 hover:bg-[#EAD9B5]"
+              >
+                {g.name}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TableManagement() {
+  const [tables, setTables] = useState([]);
+  const [guests, setGuests] = useState([]);
+  const [invites, setInvites] = useState([]);
+  const [responses, setResponses] = useState([]);
+  const [ready, setReady] = useState(true);
+  const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [placing, setPlacing] = useState(null);
+  const [search, setSearch] = useState("");
+  const [typeFilter, setTypeFilter] = useState("all");
+  const [newCount, setNewCount] = useState("1");
+  const [newSeats, setNewSeats] = useState("10");
+
+  function refresh() {
+    setLoaded(false);
+    setLoadError(false);
+    return Promise.all([loadTables(), loadGuestListSheet(), loadGuestList(), loadResponses()])
+      .then(([t, gl, inv, resp]) => {
+        setReady(t.ready && gl.ready);
+        setTables(t.tables);
+        setGuests(gl.guests);
+        setInvites(inv);
+        setResponses(resp);
+      })
+      .catch(() => setLoadError(true))
+      .finally(() => setLoaded(true));
+  }
+
+  useEffect(() => {
+    refresh();
+  }, []);
+
+  useEffect(() => {
+    if (!placing) return;
+    const onKey = (e) => e.key === "Escape" && setPlacing(null);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [placing]);
+
+  // Work out who sits where. A guest is placed when their table exists and
+  // their seat is a free seat number at it; anyone else is "not seated yet".
+  const byNumber = new Map(tables.map((t) => [String(t.table), t]));
+  const seatedByTable = {};
+  const unplacedByTable = {};
+  const placedKeys = new Set();
+  for (const g of guests) {
+    const t = byNumber.get(cleanTable(g.table));
+    if (!t) continue;
+    const seat = parseInt(g.seat, 10);
+    const list = (seatedByTable[t.table] ||= []);
+    if (seat >= 1 && seat <= t.seats && !list.some((s) => s.seat === seat)) {
+      list.push({ seat, guest: g });
+      placedKeys.add(g);
+    } else {
+      (unplacedByTable[t.table] ||= []).push(g);
+    }
+  }
+
+  const replyById = new Map(responses.map((r) => [String(r.id), r]));
+  const statusOf = (g) => guestStatus(g, invites, replyById);
+  const unseated = guests.filter((g) => !placedKeys.has(g));
+  const declined = unseated.filter((g) => statusOf(g) === "declined");
+  const candidates = unseated.filter((g) => statusOf(g) !== "declined");
+
+  const q = normalizeName(search);
+  const sidebar = candidates.filter(
+    (g) =>
+      (typeFilter === "all" || canonicalType(g.type) === typeFilter) &&
+      (!q || normalizeName(g.name).includes(q))
+  );
+  const totalSeats = tables.reduce((sum, t) => sum + t.seats, 0);
+  const types = [...new Set(candidates.map((g) => canonicalType(g.type)).filter(Boolean))];
+
+  async function saveGuestSeat(guest, table, seat) {
+    const updated = { ...guest, table, seat };
+    setGuests((list) => list.map((g) => (g === guest ? updated : g)));
+    try {
+      const res = await updateGuestListRow(guest, { table, seat });
+      if (res.row && res.row !== guest.row) {
+        setGuests((list) => list.map((g) => (g === updated ? { ...updated, row: res.row } : g)));
+      }
+      return true;
+    } catch (err) {
+      setGuests((list) => list.map((g) => (g === updated ? guest : g)));
+      alert(saveErrorMessage(err, `seat ${guest.name}`));
+      return false;
+    }
+  }
+
+  async function assign(guest, table, seat) {
+    setPlacing(null);
+    await saveGuestSeat(guest, String(table), String(seat));
+  }
+
+  async function unassign(guest) {
+    await saveGuestSeat(guest, "", "");
+  }
+
+  async function persistTables(next) {
+    const previous = tables;
+    setTables(next);
+    try {
+      await saveTablesRemote(next);
+      return true;
+    } catch (err) {
+      setTables(previous);
+      alert(saveErrorMessage(err, "save the tables"));
+      return false;
+    }
+  }
+
+  async function addTables(e) {
+    e.preventDefault();
+    const count = Math.max(1, Math.min(50, parseInt(newCount, 10) || 1));
+    const seats = Math.max(1, Math.min(30, parseInt(newSeats, 10) || 10));
+    let next = Math.max(0, ...tables.map((t) => parseInt(t.table, 10) || 0));
+    const added = Array.from({ length: count }, () => ({ table: String(++next), name: "", seats }));
+    await persistTables([...tables, ...added]);
+  }
+
+  async function updateTable(table, patch) {
+    if (patch.seats !== undefined) {
+      const over = (seatedByTable[table.table] || []).filter((s) => s.seat > patch.seats);
+      if (over.length) {
+        alert(
+          `Table ${table.table} can't go down to ${patch.seats} seats: ` +
+            over.map((s) => `${s.guest.name} (seat ${s.seat})`).join(", ") +
+            ` would lose their seat. Move them first.`
+        );
+        return false;
+      }
+    }
+    return persistTables(tables.map((t) => (t === table ? { ...t, ...patch } : t)));
+  }
+
+  async function deleteTable(table) {
+    const atTable = guests.filter((g) => cleanTable(g.table) === String(table.table));
+    const msg = atTable.length
+      ? `Delete table ${table.table}? ${atTable.length} guest${atTable.length === 1 ? "" : "s"} will go back to "not seated yet".`
+      : `Delete table ${table.table}?`;
+    if (!window.confirm(msg)) return;
+    if (!(await persistTables(tables.filter((t) => t !== table)))) return;
+    for (const g of atTable) await saveGuestSeat(g, "", "");
+  }
+
+  const selectClass =
+    "bg-white border border-[#E2DFD6] rounded-lg px-3 py-2 text-sm text-[#232420] outline-none focus:border-[#7C8B6F]";
+
+  return (
+    <div className="font-body max-w-6xl mx-auto px-6 py-12">
+      <p className="font-mono text-xs tracking-[0.3em] uppercase text-[#7C8B6F] mb-3">Table management</p>
+      <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
+        <h1 className="font-display text-4xl text-[#232420] font-light">Seating</h1>
+        <button
+          onClick={refresh}
+          disabled={!loaded}
+          className="text-sm px-4 py-2 rounded-full border border-[#232420]/20 text-[#232420]/70 hover:border-[#232420]/50 transition-colors disabled:opacity-50 flex items-center gap-1.5"
+        >
+          <RefreshCw size={14} className={loaded ? "" : "animate-spin"} /> Refresh
+        </button>
+      </div>
+
+      {loadError && <p className="text-sm text-[#B23A3A] mb-4">Couldn't load tables from the Google Sheet.</p>}
+
+      {loaded && !loadError && !ready ? (
+        <div className="bg-[#F7EFDD] rounded-xl p-6 text-sm text-[#232420]/80 flex flex-col gap-2">
+          <p className="font-display text-xl text-[#232420]">Update the Apps Script for tables</p>
+          <p>
+            The Google Sheet isn't serving tables yet. Paste the latest <span className="font-mono">google-apps-script.gs</span>{" "}
+            into your Apps Script, then Deploy → Manage deployments → edit → New version.
+          </p>
+        </div>
+      ) : (
+        <>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-8">
+            <StatTile label="Tables" value={loaded ? tables.length : "—"} hint={`${loaded ? totalSeats : "—"} seats`} />
+            <StatTile label="Seated" value={loaded ? placedKeys.size : "—"} hint="guests with a seat" />
+            <StatTile label="Not seated" value={loaded ? candidates.length : "—"} hint="excluding declined" />
+            <StatTile
+              label="Free seats"
+              value={loaded ? Math.max(0, totalSeats - placedKeys.size) : "—"}
+              hint={loaded && candidates.length > totalSeats - placedKeys.size ? "not enough for everyone" : "across all tables"}
+            />
+          </div>
+
+          {placing && (
+            <div className="sticky top-16 z-20 mb-6 bg-[#232420] text-white rounded-xl px-5 py-3 flex flex-wrap items-center justify-between gap-3 shadow-lg">
+              <p className="text-sm">
+                Seating <span className="font-medium">{placing.name}</span>: click an empty seat (dashed) on any table.
+              </p>
+              <button onClick={() => setPlacing(null)} className="text-xs px-3 py-1.5 rounded-full border border-white/30 hover:bg-white/10">
+                Cancel (Esc)
+              </button>
+            </div>
+          )}
+
+          <div className="grid lg:grid-cols-[280px_1fr] gap-6 items-start">
+            <aside className="bg-[#F1EFE9] rounded-xl p-4 lg:sticky lg:top-20">
+              <p className="font-display text-lg text-[#232420]">Not seated yet</p>
+              <p className="text-xs text-[#232420]/50 mb-3">Click a name, then click a seat.</p>
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search"
+                className={`${selectClass} w-full mb-2`}
+              />
+              <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className={`${selectClass} w-full mb-3`} aria-label="Filter by type">
+                <option value="all">All types ({candidates.length})</option>
+                {types.map((t) => (
+                  <option key={t} value={t}>
+                    {t} ({candidates.filter((g) => canonicalType(g.type) === t).length})
+                  </option>
+                ))}
+              </select>
+              <ul className="flex flex-col gap-1 max-h-[55vh] overflow-y-auto pr-1">
+                {sidebar.map((g) => {
+                  const active = placing === g;
+                  return (
+                    <li key={`${g.row}-${g.name}`}>
+                      <button
+                        onClick={() => setPlacing(active ? null : g)}
+                        className={`w-full text-left px-3 py-2 rounded-lg text-sm transition-colors ${
+                          active ? "bg-[#232420] text-white" : "bg-white hover:bg-[#EAF1E4] text-[#232420]"
+                        }`}
+                      >
+                        <span className="block truncate">{g.name}</span>
+                        <span className={`block text-[11px] truncate ${active ? "text-white/60" : "text-[#232420]/45"}`}>
+                          {canonicalType(g.type) || "No type"}
+                          {statusOf(g) === "attending" ? " · attending" : ""}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+                {loaded && sidebar.length === 0 && (
+                  <li className="text-sm text-[#232420]/50 py-2">
+                    {candidates.length === 0 ? "Everyone has a seat. 🎉" : "No one matches."}
+                  </li>
+                )}
+              </ul>
+              {declined.length > 0 && (
+                <p className="text-[11px] text-[#232420]/40 mt-3">
+                  {declined.length} guest{declined.length === 1 ? "" : "s"} who declined {declined.length === 1 ? "isn't" : "aren't"} listed.
+                </p>
+              )}
+            </aside>
+
+            <div>
+              <form onSubmit={addTables} className="flex flex-wrap items-end gap-3 mb-5 bg-white border border-[#E2DFD6] rounded-xl p-4">
+                <div>
+                  <label className="text-[11px] font-mono tracking-widest uppercase text-[#232420]/50 block mb-1">Add tables</label>
+                  <input value={newCount} onChange={(e) => setNewCount(e.target.value.replace(/\D/g, ""))} className={`${selectClass} w-20`} aria-label="Number of tables" />
+                </div>
+                <div>
+                  <label className="text-[11px] font-mono tracking-widest uppercase text-[#232420]/50 block mb-1">Seats each</label>
+                  <input value={newSeats} onChange={(e) => setNewSeats(e.target.value.replace(/\D/g, ""))} className={`${selectClass} w-20`} aria-label="Seats per table" />
+                </div>
+                <button type="submit" className="text-sm px-5 py-2 rounded-full bg-[#232420] text-white hover:bg-[#7C8B6F] transition-colors flex items-center gap-1.5">
+                  <Plus size={14} /> Add
+                </button>
+                <p className="text-xs text-[#232420]/40 basis-full">
+                  Tables are numbered in order. Click a table's name to label it, or its seat count to resize it.
+                </p>
+              </form>
+
+              {loaded && tables.length === 0 && (
+                <div className="text-center text-sm text-[#232420]/50 py-16 border border-dashed border-[#E2DFD6] rounded-xl">
+                  <Armchair size={24} className="mx-auto mb-2 text-[#7C8B6F]" />
+                  No tables yet. Add some above to start seating guests.
+                </div>
+              )}
+              {!loaded && <p className="text-sm text-[#232420]/50 py-6 text-center">Loading…</p>}
+
+              <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-4">
+                {tables.map((t) => (
+                  <TableCard
+                    key={t.table}
+                    table={t}
+                    seated={seatedByTable[t.table] || []}
+                    unplacedHere={unplacedByTable[t.table] || []}
+                    candidates={candidates}
+                    placing={placing}
+                    onAssign={assign}
+                    onUnassign={unassign}
+                    onStartMove={setPlacing}
+                    onUpdateTable={updateTable}
+                    onDeleteTable={deleteTable}
+                  />
+                ))}
+              </div>
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 function AdminShell() {
   const [view, setView] = useState(readAdminView);
 
@@ -1940,6 +2646,7 @@ function AdminShell() {
       {view === "dashboard" && <AdminDashboard onOpen={open} />}
       {view === "rsvp" && <AdminPage />}
       {view === "guests" && <GuestManagement />}
+      {view === "tables" && <TableManagement />}
     </>
   );
 }
@@ -2197,7 +2904,7 @@ function RSVP() {
   );
 }
 
-function FAQItem({ q, a, icon: Icon, palette, isOpen, onToggle }) {
+function FAQItem({ q, a, icon: Icon, image, isOpen, onToggle }) {
   return (
     <div className="border-b border-[#E2DFD6]">
       <button onClick={onToggle} className="w-full flex items-center justify-between py-5 text-left gap-4">
@@ -2210,20 +2917,18 @@ function FAQItem({ q, a, icon: Icon, palette, isOpen, onToggle }) {
       {isOpen && (
         <div className="pb-5 pl-7 pr-8">
           <p className="text-sm text-[#232420]/65 leading-relaxed">{a}</p>
-          {palette && (
-            <ul className="mt-5 flex flex-wrap gap-x-4 gap-y-3" aria-label="Color palette">
-              {palette.map((c) => (
-                <li key={c.name} className="flex flex-col items-center gap-1.5 w-14">
-                  <span
-                    className="w-10 h-10 rounded-full border border-[#232420]/10 shadow-sm"
-                    style={{ backgroundColor: c.hex }}
-                  />
-                  <span className="text-[10px] font-mono tracking-wider uppercase text-[#232420]/55 text-center leading-tight">
-                    {c.name}
-                  </span>
-                </li>
-              ))}
-            </ul>
+          {image && (
+            <a href={image.src} target="_blank" rel="noopener noreferrer" className="block mt-5 group">
+              <img
+                src={image.src}
+                alt={image.alt}
+                width={1536}
+                height={1024}
+                loading="lazy"
+                className="w-full h-auto rounded-lg border border-[#E2DFD6] shadow-sm group-hover:shadow-md transition-shadow"
+              />
+              <span className="block text-[11px] text-[#232420]/40 mt-1.5">Tap the image to view it full size.</span>
+            </a>
           )}
         </div>
       )}
