@@ -376,7 +376,7 @@ function Hero({ onNavigate, showRsvp }) {
           <Heart size={14} className="text-[#7C8B6F]" fill="#7C8B6F" />
           <span className="h-px w-10 bg-[#232420]/30" />
         </div>
-        <p className="font-mono text-sm tracking-widest text-[#232420]/70">SATURDAY · MAY 15, 2027 · HILLBARN TAGAYTAY</p>
+        <p className="font-mono text-sm tracking-widest text-[#232420]/70">SATURDAY · MAY 15, 2027 · SAN ANTONIO DE PADUA PARISH SILANG</p>
         <Countdown />
         {showRsvp && (
           <button
