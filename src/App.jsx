@@ -2140,6 +2140,7 @@ function RoundTable({ table, seatMap, selectedSeat, placing, onSeatClick }) {
 function TableCard({ table, seated, unplacedHere, candidates, placing, onAssign, onUnassign, onStartMove, onUpdateTable, onDeleteTable }) {
   const [activeSeat, setActiveSeat] = useState(null);
   const [name, setName] = useState(table.name);
+  const [editingName, setEditingName] = useState(false);
   const [seats, setSeats] = useState(String(table.seats));
   useEffect(() => setName(table.name), [table.name]);
   useEffect(() => setSeats(String(table.seats)), [table.seats]);
@@ -2174,18 +2175,52 @@ function TableCard({ table, seated, unplacedHere, candidates, placing, onAssign,
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <p className="text-[11px] font-mono tracking-widest uppercase text-[#232420]/45">Table {table.table}</p>
-          <input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            onBlur={() => {
-              if (name.trim() === table.name) return;
-              onUpdateTable(table, { name: name.trim() }).then((ok) => !ok && setName(table.name));
-            }}
-            onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-            placeholder="Add a name"
-            aria-label={`Name for table ${table.table}`}
-            className={`${inputClass} font-display text-lg w-full placeholder:text-[#232420]/30`}
-          />
+          {editingName ? (
+            <form
+              className="flex items-center gap-1.5 mt-1"
+              onSubmit={(e) => {
+                e.preventDefault();
+                setEditingName(false);
+                const next = name.replace(/\s+/g, " ").trim();
+                setName(next);
+                if (next !== table.name) {
+                  onUpdateTable(table, { name: next }).then((ok) => !ok && setName(table.name));
+                }
+              }}
+            >
+              <input
+                autoFocus
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    setName(table.name);
+                    setEditingName(false);
+                  }
+                }}
+                maxLength={40}
+                placeholder="e.g. Family, Sponsors, Barkada"
+                aria-label={`Name for table ${table.table}`}
+                className="flex-1 min-w-0 bg-white border border-[#7C8B6F] rounded-md px-2 py-1 text-sm text-[#232420] outline-none"
+              />
+              <button type="submit" className="text-xs px-2.5 py-1.5 rounded-md bg-[#232420] text-white hover:bg-[#7C8B6F]">
+                Save
+              </button>
+            </form>
+          ) : (
+            <button
+              onClick={() => setEditingName(true)}
+              className="group flex items-center gap-1.5 text-left max-w-full"
+              aria-label={`Rename table ${table.table}`}
+            >
+              <span className={`font-display text-lg truncate ${table.name ? "text-[#232420]" : "text-[#232420]/35 italic"}`}>
+                {table.name || "No name yet"}
+              </span>
+              <span className="shrink-0 flex items-center gap-1 text-[11px] text-[#7C8B6F] opacity-70 group-hover:opacity-100">
+                <Pencil size={12} /> {table.name ? "Rename" : "Add name"}
+              </span>
+            </button>
+          )}
         </div>
         <button
           onClick={() => onDeleteTable(table)}
@@ -2306,6 +2341,7 @@ function TableManagement() {
   const [typeFilter, setTypeFilter] = useState("all");
   const [newCount, setNewCount] = useState("1");
   const [newSeats, setNewSeats] = useState("10");
+  const [newName, setNewName] = useState("");
 
   function refresh() {
     setLoaded(false);
@@ -2410,8 +2446,9 @@ function TableManagement() {
     const count = Math.max(1, Math.min(50, parseInt(newCount, 10) || 1));
     const seats = Math.max(1, Math.min(30, parseInt(newSeats, 10) || 10));
     let next = Math.max(0, ...tables.map((t) => parseInt(t.table, 10) || 0));
-    const added = Array.from({ length: count }, () => ({ table: String(++next), name: "", seats }));
-    await persistTables([...tables, ...added]);
+    const name = newName.replace(/\s+/g, " ").trim();
+    const added = Array.from({ length: count }, () => ({ table: String(++next), name, seats }));
+    if (await persistTables([...tables, ...added])) setNewName("");
   }
 
   async function updateTable(table, patch) {
@@ -2551,11 +2588,22 @@ function TableManagement() {
                   <label className="text-[11px] font-mono tracking-widest uppercase text-[#232420]/50 block mb-1">Seats each</label>
                   <input value={newSeats} onChange={(e) => setNewSeats(e.target.value.replace(/\D/g, ""))} className={`${selectClass} w-20`} aria-label="Seats per table" />
                 </div>
+                <div className="flex-1 min-w-[10rem]">
+                  <label className="text-[11px] font-mono tracking-widest uppercase text-[#232420]/50 block mb-1">Name (optional)</label>
+                  <input
+                    value={newName}
+                    onChange={(e) => setNewName(e.target.value)}
+                    maxLength={40}
+                    placeholder="e.g. Family"
+                    className={`${selectClass} w-full`}
+                    aria-label="Table name"
+                  />
+                </div>
                 <button type="submit" className="text-sm px-5 py-2 rounded-full bg-[#232420] text-white hover:bg-[#7C8B6F] transition-colors flex items-center gap-1.5">
                   <Plus size={14} /> Add
                 </button>
                 <p className="text-xs text-[#232420]/40 basis-full">
-                  Tables are numbered in order. Click a table's name to label it, or its seat count to resize it.
+                  Tables are numbered in order. Use Rename on a table to change its name, or click its seat count to resize it.
                 </p>
               </form>
 
